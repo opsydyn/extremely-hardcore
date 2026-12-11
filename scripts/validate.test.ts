@@ -137,11 +137,16 @@ describe("proportionate instruction contracts", () => {
     expect(source("agents/architecture-critic.md")).toMatch(/accepted decisions/);
   });
 
+  // A prepared source version can be ahead of the published preview.
+  const publishedVersion = "0.0.4";
+  const publishedTag = `v${publishedVersion}`;
+
   test("onboarding names the published preview and separates development tooling", () => {
+    expect(source("README.md")).toContain(`](https://github.com/opsydyn/extremely-hardcore/releases/tag/${publishedTag})`);
     for (const path of ["README.md", "docs/user-guide.md", "docs/provider-onboarding.md"]) {
       const content = source(path);
       expect(content).toContain("experimental");
-      expect(content).toContain("v0.0.3");
+      expect(content).toContain(publishedTag);
       expect(content).toMatch(/source checkout.*development/is);
       expect(content).not.toContain("this is a private source package");
       expect(content).not.toContain("The receipt has five fields");
@@ -149,13 +154,13 @@ describe("proportionate instruction contracts", () => {
   });
 
   test("fresh-session setup links directly to the preview recommended in the README", () => {
-    const preview = source("README.md").match(/`(extremely-hardcore-(\d+\.\d+\.\d+)[\w.-]*-skills-only-preview\.zip)`/);
-    expect(preview).not.toBeNull();
-    const [, asset, version] = preview!;
+    const asset = `extremely-hardcore-${publishedVersion}-skills-only-preview.zip`;
+    const url = `https://github.com/opsydyn/extremely-hardcore/releases/download/${publishedTag}/${asset}`;
+    expect(source("README.md")).toContain(`[\`${asset}\`](${url})`);
     const setup = source("docs/fresh-session-check.md").split("## Before Starting\n")[1]?.split("\n## ")[0] ?? "";
     const firstStep = setup.split(/^\d+\.\s/m)[1];
     const download = firstStep?.match(/\]\(([^)\s]+)\)/)?.[1];
-    expect(download).toBe(`https://github.com/opsydyn/extremely-hardcore/releases/download/v${version}/${asset}`);
+    expect(download).toBe(url);
   });
 
   test("onboarding sends ZIP readers to the same preview as fresh-session setup", () => {

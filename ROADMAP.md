@@ -1,6 +1,6 @@
 # Extremely Hardcore Product Roadmap
 
-Updated 2026-11-21. This is a work-priority map, not release approval or a fresh
+Updated 2026-12-11. This is a work-priority map, not release approval or a fresh
 provider-health check.
 
 ## Product Boundary
@@ -38,7 +38,7 @@ Implemented does not mean fully qualified, generally effective, or release-ready
 | Host capability inventories | Captured skill/config/hook projections, accepted read-only ephemeral threads, process-only app/MCP controls | [Host capture](docs/evaluations/067-no-model-host-arm-capture.md), [thread gate](docs/evaluations/068-ephemeral-thread-capability-gate.md); exact model-visible tools/instructions remain unknown |
 | MCP preflight regression | Known disabled entries accepted; active, unknown, malformed, duplicate, and paginated inventories rejected | [Offline correction](docs/evaluations/070-control-mcp-gate-regression.md); retained capture replay only, no host/model retry |
 | Local metadata and onboarding cleanup | Seven Claude agent definitions have minimal frontmatter; old smoke results explicitly dated; loading claims clarified | [Cleanup evidence](docs/evidence/071-local-metadata-and-onboarding-cleanup.md); no live model acceptance implied |
-| Experimental skills-only preview | GitHub prerelease `v0.0.3`, 21-file ZIP; earlier releases preserved | [Publication and download checks](docs/evaluations/129-v0.0.3-preview-publication.md); not general host qualification or marketplace publication |
+| Experimental skills-only preview | GitHub prerelease `v0.0.4`, 21-file ZIP; earlier releases preserved | [Publication and download checks](docs/evaluations/131-v0.0.4-preview-publication.md); not general host qualification or marketplace publication |
 | v0.0.3 fresh-session dogfood | Codex fixed standalone release-version validation; three regressions failed before the fix and passed afterward | [PR #6](https://github.com/opsydyn/extremely-hardcore/pull/6), merged `b5d7c90`; one explicit-path use of the published ZIP, not installed-plugin or comparative evidence |
 
 ## Next
@@ -59,12 +59,14 @@ to `31e0592` both passed anonymous-download and byte-comparison checks;
 No installed plugin was updated. Fresh installed-package adherence and general
 host support remain unqualified.
 
-The [v0.0.3 preview](docs/evaluations/129-v0.0.3-preview-publication.md) now
-includes the evidence-ledger guidance on turning material, reproducible mistakes
-into deterministic checks. The fresh-session handoff points at the exact
-recommended download; the source regression covers that link, not agent adherence.
+The [v0.0.3 preview](docs/evaluations/129-v0.0.3-preview-publication.md) added
+guidance on turning material, reproducible mistakes into deterministic checks.
+The [v0.0.4 preview](docs/evaluations/131-v0.0.4-preview-publication.md) trims
+repeated guidance and clarifies recovery after failed attempts. The
+[Astra 6.3 comparison](docs/dogfood/130-astra-6-3-guidance.md) observed one
+read-only task, not installed-plugin adherence or a performance improvement.
 
-The planned standalone feature set is implemented and the experimental `v0.0.3`
+The planned standalone feature set is implemented and the experimental `v0.0.4`
 preview is published; general release qualification is not complete. Stop adding
 capabilities and finish acceptance. These two tracks
 have separate gates: comparative superiority is not a prerequisite for a
@@ -100,7 +102,7 @@ the exact host route and prefer a disposable Git checkout without supplying
 trial history. Do not turn setup friction into a new skill requirement.
 
 1. **Observe one ordinary user-led use on a different real task.** Use the
-   [short handoff](docs/fresh-session-check.md) and the unchanged v0.0.3 ZIP in
+   [short handoff](docs/fresh-session-check.md) and the unchanged v0.0.4 ZIP in
    the chosen project's normal checkout, without Superpowers or this trial's
    expected answers. Capture any setup friction, unnecessary ceremony and the
    resulting diff and checks. Do not rerun the validator task to collect another

@@ -30,24 +30,21 @@ The goal is not to slow every edit to a committee meeting. Trivial edits stay tr
 
 ## Start Here
 
-Use the [user guide](docs/user-guide.md) to load the skills, give your host a
-bounded task, and review its receipt. Local-source paths need a checkout; Pi can
-install directly from Git. Use your host's usual setup/sign-in; no Bun, `eh` run, provider adapter or evaluation harness is
-required to use the Markdown skills.
+For the [experimental v0.0.4 skills-only preview](https://github.com/opsydyn/extremely-hardcore/releases/tag/v0.0.4),
+download [`extremely-hardcore-0.0.4-skills-only-preview.zip`](https://github.com/opsydyn/extremely-hardcore/releases/download/v0.0.4/extremely-hardcore-0.0.4-skills-only-preview.zip).
+Extract it outside your project and follow the README inside for Codex, Claude
+Code or Pi. GitHub's automatic source archives contain the full repository.
+See the [publication record](docs/evaluations/131-v0.0.4-preview-publication.md)
+for the checksum, verified contents and limits.
 
-The [experimental v0.0.3 skills-only preview](https://github.com/opsydyn/extremely-hardcore/releases/tag/v0.0.3)
-is public. This source checkout also contains optional development tooling excluded
-from the ZIP. Loading source does not update installed copies or qualify the preview.
-The package is not published
-to npm. Choose the existing checkout-loading path for your host below. These commands
-request installation/loading; they are not evidence that your host has followed
-EHS or that a released artifact has been qualified.
+Use your host's usual setup and sign-in. The Markdown skills need no Bun, `eh`
+run, provider adapter or evaluation harness. The [user guide](docs/user-guide.md)
+shows how to try a bounded task and review the evidence.
 
-For the current guidance, select
-`extremely-hardcore-0.0.3-skills-only-preview.zip` on that release, not GitHub's
-automatic source archives. See the [publication record](docs/evaluations/129-v0.0.3-preview-publication.md)
-for the source pin, checksum, download verification and limits. The earlier
-v0.0.2 release and both of its ZIPs are unchanged.
+The commands below use a source checkout with optional development tooling,
+not the preview ZIP. Pi can install directly from Git. EHS is not published
+to npm. A new preview does not update installed copies, and installation
+alone does not prove your host follows the skills.
 
 ## Installing For Codex
 

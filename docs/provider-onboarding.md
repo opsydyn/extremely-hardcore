@@ -16,7 +16,8 @@ in for model work; Bun and the local evaluations are optional.
 
 ## Published preview ZIP
 
-Download the [recommended experimental v0.0.3 skills-only ZIP](https://github.com/opsydyn/extremely-hardcore/releases/download/v0.0.3/extremely-hardcore-0.0.3-skills-only-preview.zip).
+Download the [recommended experimental v0.0.4 skills-only ZIP](https://github.com/opsydyn/extremely-hardcore/releases/download/v0.0.4/extremely-hardcore-0.0.4-skills-only-preview.zip).
+Compare its SHA-256 with the [publication record](evaluations/131-v0.0.4-preview-publication.md).
 Extract it outside the target project and follow the README inside the ZIP for
 your host. Do not use GitHub's automatic source archives or the checkout
 marketplace commands below with the ZIP. The preview is not generally
