@@ -11,7 +11,7 @@ Use when closing non-trivial implementation, planning or review work. Completion
 
 ## when not to use
 
-Do not use for trivial edits where the final answer can state the one file changed and the single check run.
+For trivial edits, just name the change and check.
 
 ## required inputs
 
@@ -20,30 +20,31 @@ risks; the run path when a `.extremely-hardcore` change run exists.
 
 ## required output
 
-- What changed or was concluded, supporting checks and outcomes, and what remains
-  unverified or blocked. A concise paragraph or short bullets are enough; no fixed
-  fields or result vocabulary are required for ordinary human reports.
-- State the next action only when a decision, review or follow-up is needed.
-- Use [templates/evidence-ledger.md](templates/evidence-ledger.md) for required
-  durable records, omitting irrelevant sections and reusing existing evidence.
-  Repository-required records and formats remain binding, as do existing protocol
-  states, schemas, evidence and approval gates.
+A concise paragraph or short bullets: outcome, supporting checks and results,
+and what remains unverified or blocked. No fixed fields for ordinary reports.
+When a decision, review or follow-up is needed, recommend the next action and why.
 
-The human report is not a runtime event, trusted attestation, scheduler input or
-evaluator-specific protocol. Flexible presentation does not relax verification.
+For durable records, reuse existing evidence and applicable sections of
+[templates/evidence-ledger.md](templates/evidence-ledger.md) (relative to this `SKILL.md`).
+Repository-required records and formats remain binding, as do protocol states,
+schemas and gates.
 
 ## procedure
 
-1. State the authorised outcome, supporting checks and their results, and remaining uncertainty without duplicating the detailed evidence.
-2. Label evidence provenance plainly. Distinguish host-captured command results, agent-declared results, independent review, and evidence that was not run.
-3. Include meaningful commands and results, material architecture/contract impact and any required review. Separate failures from passes; do not add empty sections or routine no-impact declarations.
-4. Make any recommendation follow the evidence; do not imply that reporting completion grants merge, publication or deployment authority.
-5. When a protocol run exists, capture each meaningful verification command with `bun run eh evidence <run-path> <criterion-id> -- <command> [args...]` and use `bun run eh transition <run-path> complete` for the completion claim. Do not hand-author success when the gate rejects it. Standalone work does not require creating a run.
+1. Match claims to the revision checked. Distinguish host-captured results,
+   agent-declared results and independent review. Separate passes, failures
+   and checks not run. Say what any fallback actually verified.
+2. Include meaningful commands, material architecture or contract impact and
+   required review. Completion grants no merge, publication or deployment authority.
+3. Only for an existing protocol run, capture each meaningful verification with
+   `bun run eh evidence <run-path> <criterion-id> -- <command> [args...]` and use
+   `bun run eh transition <run-path> complete` for completion.
+   Do not hand-author success when the gate rejects it.
 
 ## quality bar
 
-Claims trace to actual results with honest provenance and limits. Failures are
-visible; protocol-backed evidence is fresh for the current workspace fingerprint.
+Protocol evidence is fresh for the current workspace fingerprint. A human
+report is not an attestation.
 
 ## reusable lessons
 
@@ -65,7 +66,5 @@ within the authorised scope; a successful task does not authorise self-editing.
 
 ## failure modes
 
-- Duplicating a ledger or treating fluent claims as proof.
-- Omitting failed/unrun checks, uncertainty or required human decisions.
-- Adding runtime/evaluator semantics to a human report.
-- Declaring no architecture impact without inspecting relevant boundaries.
+- Repeating a detailed ledger instead of summarising the outcome.
+- Claiming a blocked check passed because a narrower check succeeded.

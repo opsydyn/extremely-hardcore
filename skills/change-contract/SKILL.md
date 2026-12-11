@@ -7,49 +7,40 @@ description: Define scope and acceptance evidence before non-trivial edits, espe
 
 ## when to use
 
-Use before non-trivial edits. Use especially when the request is broad, ambiguous, risky, or likely to touch public contracts, persistence, APIs, CI, deployment, shared packages, or domain rules.
+Before non-trivial edits, especially when scope, risk or acceptance is unclear.
 
 ## when not to use
 
-Do not use for trivial copy, typo, formatting, or one-line local test fixes with no behaviour impact.
+Skip trivial edits with no behaviour impact.
 
 ## required inputs
 
-- User request.
-- Relevant files and current behaviour.
-- Known constraints.
-- Current git status.
+Request, constraints, current Git status and relevant code or observed behaviour.
 
 ## required output
 
-- A concise contract in the conversation for bounded local work. Use [templates/change-contract.md](templates/change-contract.md) (relative to this `SKILL.md`) for consequential changes or when a durable record is requested or required by the repository. Reuse an existing contract rather than duplicating it.
-- A concise minimum-complete-change statement naming the least powerful implementation that fully satisfies the contract.
-- Clear allowed scope and forbidden scope.
-- Acceptance evidence that can be verified later.
-
-A clear user brief or existing task record can already supply this contract.
-Fill only material gaps; do not restate it as a second checklist or seek another
-approval for work that is already authorised.
+A clear brief or task record can be the contract. Fill only material gaps
+in conversation for bounded local work. For consequential changes or a
+requested or required durable record, reuse an equivalent contract or use
+[templates/change-contract.md](templates/change-contract.md) (relative to this `SKILL.md`).
 
 ## procedure
 
-1. Inspect relevant context and state the intended outcome, affected areas, and scope boundaries. Do not repeat an already clear user brief.
-2. State the minimum complete change, including validation, security, error handling, accessibility, and architectural obligations that must not be traded away for a smaller diff.
-3. Name affected public contracts, material assumptions, risks, and verifiable acceptance evidence.
-4. Define stop conditions. Ask only when missing information materially changes scope, safety, or acceptance; otherwise state reasonable assumptions and continue within authorisation.
+1. Check the requested outcome against current behaviour. Flag conflicting
+   evidence rather than assuming the proposed solution is correct.
+2. Bound the minimum complete change: affected areas, exclusions, public
+   contracts and risks. Preserve validation, security, error handling,
+   accessibility and architectural obligations.
+3. Identify what would prove the outcome and what would require a stop.
+   Ask only when missing information materially affects scope, safety or
+   acceptance. Otherwise state material assumptions and proceed within authority.
 
 ## quality bar
 
-- A reviewer can tell what must change and what must not change.
-- The minimum complete change is specific enough to reject unnecessary scope without rewarding unsafe shortcuts.
-- Public contracts are named explicitly.
-- Stop conditions are specific enough to actually stop work.
-- Acceptance evidence maps to commands, tests, screenshots, logs, or review artefacts.
+A reviewer can tell what must change, what must not, and which tests,
+commands, screenshots, logs or review findings would settle acceptance.
 
 ## failure modes
 
-- Hiding product decisions inside implementation.
-- Calling scope "small" without naming forbidden scope.
-- Optimising for the fewest lines while dropping required validation, security, error handling, accessibility, or architectural fit.
-- Treating assumptions as facts.
-- Editing before the contract exists.
+- Making an unapproved product decision while fixing an implementation detail.
+- Mistaking the fewest lines for the smallest safe solution.

@@ -7,9 +7,8 @@ description: Route non-trivial coding changes to risk-appropriate EHS guidance.
 
 ## when to use
 
-Use before non-trivial coding changes; skip the implementation guidance for assessment-only work.
-
-Escalate according to blast radius, reversibility, security, compatibility and uncertainty, not keywords or diff size. Add the relevant architecture, delivery and test-quality review for consequential changes.
+Route non-trivial work by blast radius, reversibility, security, compatibility
+and uncertainty. Skip implementation guidance for assessment-only work.
 
 ## when not to use
 
@@ -19,34 +18,43 @@ automatically trivial.
 
 ## required inputs
 
-- User request.
-- Repository context.
-- Any explicit constraints from the user.
-- Current git status.
+User request and constraints, repository guidance, current Git status.
 
 ## required output
 
-- Scope, relevant constraints, and evidence appropriate to the change.
-- Explain a routing decision only when it materially affects the work; do not report every skipped skill.
+Make scope and verification clear. Explain routing only when it materially
+affects the work.
 
 ## procedure
 
-1. Routine work follows one short path: scope and constraints -> smallest complete change -> meaningful verification -> outcome and limitations. Reuse a clear brief and accepted decisions; do not repeat them as new forms. Keep local records in the conversation unless durable records are required.
-2. Start non-trivial work with `change-contract`. Load only applicable guidance, not the entire list:
-   1. `change-contract`
-   2. `domain-discovery` when domain rules, language or ownership are unclear or changing
-   3. `simple-made-easy` when multiple complete paths or accidental-complexity risks exist
-   4. `architecture-decision` for consequential new or revised decisions, not merely using an accepted design
-   5. `decision-challenge` when its trigger rubric applies, before planning
-   6. `test-first-implementation`
-   7. `bounded-context-review` when dependency direction, ownership or integration behaviour changes
-   8. `evidence-ledger` to finish every non-trivial task, including planning and review.
-3. For risky work, apply relevant architecture, delivery and test-quality perspectives; optional `agents/` prompts can help, but do not manufacture three reports. Review consequential failure paths, assertion strength and plausible missed defects. Use independent review when available and authorised; otherwise label self-review. Self-review cannot replace required independent review or human approval.
-4. Continue through authorised implementation and relevant verification. Pause for a material scope change, a required approval, or uncertainty that prevents safe progress; routine steps do not create new approval gates.
+Routine path: scope and constraints -> smallest complete change -> meaningful
+verification -> outcome and limitations. Reuse the brief, accepted decisions
+and equivalent workflow records. Keep local records conversational unless
+durable records are required. EHS alone never requires a protocol run.
 
-Respect explicit user instructions and repository requirements within host permissions. When another workflow is required, reuse its equivalent scope, plan, and evidence records instead of producing duplicates. Do not create a protocol run just to use EHS.
+Start non-trivial work with `change-contract`. Load only applicable guidance:
 
-Before adding a document, test or review, ask whether it changes the implementation or confidence in a meaningful acceptance condition. Omit redundant process, never required safeguards or checks.
+- `domain-discovery` for unclear or changing rules, language or ownership.
+- `simple-made-easy` for competing solutions or accidental complexity.
+- `decision-challenge` before planning when its trigger rubric applies.
+- `architecture-decision` for consequential new or revised decisions.
+- `bounded-context-review` for changes to dependency direction, ownership or integration behaviour.
+- `test-first-implementation` before writing code.
+- `evidence-ledger` to finish every non-trivial task, including planning and review.
+
+Continue through authorised implementation and verification; routine steps
+do not create new approval gates. After an interruption, recheck the agreed
+outcome, current state and outstanding checks.
+
+If an approach fails, use the evidence to try another approach within scope.
+Check for prior side effects before retrying; never repeat an action that
+could duplicate an unresolved external change. Stop retrying when another
+attempt would yield no new information.
+
+Pause affected work when required approval is missing or uncertainty prevents safe
+progress. Ask before changing the scope or agreed outcome. Continue independent
+authorised work and report what remains blocked. Respect user constraints,
+repository requirements and host permissions throughout.
 
 ## execution approach
 
@@ -72,12 +80,13 @@ High-risk runs require a human approval recorded against the current workspace f
 
 ## quality bar
 
-Scope and consequential architecture impact are clear; tests and completion
-evidence match the risk. Routine no-ADR announcements are unnecessary.
+Add a document, test or review only if required or likely to change the
+implementation or confidence in it. For risky changes, review architecture,
+delivery, failure paths and assertion strength. Use independent review when
+available and authorised; otherwise label self-review. It cannot replace
+required independent review or human approval.
 
 ## failure modes
 
-- Treating a risky one-line change as trivial.
-- Running every skill for a typo.
-- Expanding scope because an unrelated problem looked annoying.
-- Skipping evidence because commands were "obvious".
+- Loading every skill for a routine fix.
+- Relaxing acceptance criteria to make a workaround count as success.
