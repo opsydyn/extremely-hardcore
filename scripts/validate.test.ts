@@ -26,10 +26,20 @@ function skillSection(name: string, heading: string): string {
 
 describe("proportionate instruction contracts", () => {
   test("routine work has a short path without new stage approvals", () => {
-    const router = skillSection("using-extremely-hardcore", "procedure");
+    const router = skillSection("using-extremely-hardcore", "procedure").replace(/\s+/g, " ");
     expect(router).toMatch(/scope and constraints.*smallest complete change.*meaningful verification.*outcome and limitations/is);
     expect(router).toMatch(/routine steps do not create new approval gates/);
     expect(source("AGENTS.md")).toMatch(/Routine work follows/);
+  });
+
+  test("recovery changes the approach without changing the agreed outcome", () => {
+    const procedure = skillSection("using-extremely-hardcore", "procedure").replace(/\s+/g, " ");
+    expect(procedure).toMatch(/evidence[^.]*another approach within scope/i);
+    expect(procedure).toMatch(/stop retrying[^.]*no new information/i);
+    expect(procedure).toMatch(/check for prior side effects before retrying/i);
+    expect(procedure).toMatch(/pause affected work[^.]*approval/i);
+    expect(procedure).toMatch(/ask before changing[^.]*scope[^.]*outcome/i);
+    expect(procedure).toMatch(/continue independent authorised work[^.]*report[^.]*block/i);
   });
 
   test("execution approach fits the task without expanding worker authority", () => {
