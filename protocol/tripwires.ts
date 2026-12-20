@@ -138,7 +138,7 @@ function scanLines(
   }
 }
 
-function resolveBaseline(root: string, baselineRef?: string): string {
+export function resolveBaseline(root: string, baselineRef?: string): string {
   const githubBase = process.env.GITHUB_BASE_SHA?.trim();
   for (const candidate of [githubBase, baselineRef]) {
     if (candidate && commitExists(root, candidate)) {

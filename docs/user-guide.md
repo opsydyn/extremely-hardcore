@@ -286,7 +286,7 @@ bun run eh approve "$RUN_PATH" \
 bun run eh transition "$RUN_PATH" complete
 ```
 
-High-risk approval is fail-closed. Keep the approver private key outside the repository, publish the public key through `EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or gate-protected `approvers.pub` / `.github/approvers.pub`, and sign with `--signature` or `EH_APPROVER_PRIVATE_KEY_PATH`. CI can instead bind a GitHub approving review from an OWNER, MEMBER, or COLLABORATOR to `GITHUB_PR_HEAD_SHA`, using `GITHUB_TOKEN` and `EH_GITHUB_PR`. Unsigned local approvals never complete a high-risk run.
+High-risk approval is fail-closed. Keep the approver private key outside the repository. The gate reads public keys from the baseline commit's `approvers.pub` / `.github/approvers.pub`. `EH_APPROVER_PUBLIC_KEY` and `EH_APPROVER_PUBKEY_PATH` are honoured only in CI. Sign with `--signature` or `EH_APPROVER_PRIVATE_KEY_PATH`. If the key files change against the baseline, local signed approval is rejected and CI must bind a GitHub approving review from an OWNER, MEMBER, or COLLABORATOR to `GITHUB_PR_HEAD_SHA`, using `GITHUB_TOKEN` and `EH_GITHUB_PR`. Unsigned local approvals never complete a high-risk run.
 
 ### Record a real change
 

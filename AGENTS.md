@@ -35,9 +35,10 @@ High-risk completion needs a fingerprint-bound `eh canary` record and a signed
 human approval. The approval must carry an Ed25519 signature over the canonical
 run payload, or CI may bind a verified GitHub approving review from an OWNER,
 MEMBER, or COLLABORATOR to `GITHUB_PR_HEAD_SHA`. Trusted public keys come from
-`EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or gate-protected
-`approvers.pub` / `.github/approvers.pub`. Private keys stay outside the
-repository. Unsigned high-risk approval fails closed. Agents should finish with `eh stop-hook`; exit 2
+the baseline commit's `approvers.pub` / `.github/approvers.pub`. Env public-key
+overrides are CI-only. If those key files change against the baseline, local
+signed approval fails and a GitHub approving review is required. Private keys
+stay outside the repository. Unsigned high-risk approval fails closed. Agents should finish with `eh stop-hook`; exit 2
 means proof is missing, stale, or failing. `stop_hook_active` does not skip
 validation, and `run_path` must stay inside this repository's
 `.extremely-hardcore/runs/` directory.

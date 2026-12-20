@@ -15,7 +15,7 @@ Keep schema version 1 and require out-of-band approval for every high-risk compl
 - A valid Ed25519 signature over `{ runId, workspaceFingerprint, evidenceDigests, canaryDigest, approver, decision, timestamp }`, or
 - A verified GitHub approving review from `OWNER`, `MEMBER`, or `COLLABORATOR`, using each reviewer's latest state and the PR head SHA.
 
-Trusted public keys come from `EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or gate-protected `approvers.pub` / `.github/approvers.pub` resolved from the workspace root. Those files are tripwired and fingerprinted. Missing keys fail closed unless a verified GitHub review is present. Production code does not read `EH_GITHUB_REVIEWS_JSON`. Private keys stay outside the repository.
+Trusted public keys come from the baseline commit's `approvers.pub` / `.github/approvers.pub`, read with `git show <baseline>:<path>`. `EH_APPROVER_PUBLIC_KEY` and `EH_APPROVER_PUBKEY_PATH` are honoured only in CI, or through typed test options. If those key files are added, modified, renamed, or deleted against the baseline, local signed approval fails with `approval.key-file-modified` and an authoritative GitHub review is required. Missing keys fail closed unless a verified GitHub review is present. Production code does not read `EH_GITHUB_REVIEWS_JSON`. Private keys stay outside the repository.
 
 ## consequences
 

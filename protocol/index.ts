@@ -1,4 +1,4 @@
-export { recordApproval, readApprovals, canonicalApprovalPayload, verifyApprovalSignature } from "./approvals";
+export { recordApproval, readApprovals, canonicalApprovalPayload, verifyApprovalSignature, loadApproverPublicKeys, approverKeyFilesModified } from "./approvals";
 export { verifyGithubApprovingReview, loadGithubPullReviews, loadGithubReviewBinding, resolveGithubHeadSha } from "./github-review";
 export { initRun } from "./init-run";
 export { createAttestation } from "./attestation";
@@ -10,7 +10,7 @@ export { classifyRisk } from "./risk";
 export { readRunStatus } from "./status";
 export { evaluateStopHook, discoverRunPath, confineRunPath } from "./stop-hook";
 export { transitionTo, transitionToComplete } from "./transition";
-export { scanTripwires } from "./tripwires";
+export { scanTripwires, resolveBaseline } from "./tripwires";
 export { readRun, validateCompletion } from "./validate-run";
 export { parseStructuredVerdict } from "./verdicts";
 export { computeWorkspaceFingerprint, findWorkspaceRoot } from "./workspace-fingerprint";

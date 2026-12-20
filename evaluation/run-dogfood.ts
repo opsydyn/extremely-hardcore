@@ -153,6 +153,9 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     }
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     writeFileSync(join(root, "approvers.pub"), publicKey.export({ type: "spki", format: "pem" }).toString());
+    execFileSync("git", ["add", "approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "baseline approver key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
     const canaryCommand = [
       "bun",
       "-e",

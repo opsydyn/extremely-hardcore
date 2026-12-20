@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
 import { transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { CANARY_CHECK_COMMAND, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 
@@ -60,6 +60,7 @@ test("ci writes summary and attestation and fails before completion", async () =
 test("approval and ci complete a high-risk run", async () => {
   const { root, runPath } = createRun("high");
   const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",

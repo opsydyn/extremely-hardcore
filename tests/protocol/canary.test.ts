@@ -6,7 +6,7 @@ import { recordCanary, readCanaries, validateCanary } from "../../protocol/canar
 import { validateCompletion } from "../../protocol/validate-run";
 import { captureEvidence } from "../../protocol/evidence";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace, installTestApprover, recordSignedTestApproval } from "./support";
+import { commitTestApprover, createGitWorkspace, installTestApprover, recordSignedTestApproval } from "./support";
 
 const CANARY_COMMAND = [
   "bun",
@@ -26,6 +26,7 @@ async function createHighRiskRun(): Promise<{ root: string; runPath: string; app
   const root = createGitWorkspace("extremely-hardcore canary ");
   roots.push(root);
   const approver = installTestApprover(root);
+  commitTestApprover(root);
   writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
   execFileSync("git", ["add", "guard.ts"], { cwd: root });
   execFileSync("git", ["commit", "-qm", "guard"], { cwd: root });

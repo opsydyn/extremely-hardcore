@@ -31,11 +31,17 @@ export type TestApprover = {
   privateKey: KeyObject;
 };
 
-export function installTestApprover(root: string): TestApprover {
+export function installTestApprover(root: string, relativePath = "approvers.pub"): TestApprover {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
-  writeFileSync(join(root, "approvers.pub"), publicPem);
+  writeFileSync(join(root, relativePath), publicPem);
   return { publicPem, privateKey };
+}
+
+export function commitTestApprover(root: string, relativePath = "approvers.pub"): void {
+  execFileSync("git", ["add", relativePath], { cwd: root });
+  execFileSync("git", ["commit", "-qm", "baseline approver key"], { cwd: root });
+  execFileSync("git", ["branch", "-M", "main"], { cwd: root });
 }
 
 export function recordSignedTestApproval(

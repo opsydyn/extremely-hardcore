@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "./schema-version";
+import { resolveBaseline } from "./tripwires";
 import type { ApprovalDecision, ApprovalRecord, CanaryRecord, EvidenceRecord, RunDefinition } from "./types";
 
 export type RecordApprovalOptions = {
@@ -97,6 +99,7 @@ export function verifyApprovalSignature(
   approval: ApprovalRecord,
   workspaceRoot?: string,
   extraKeys: string[] = [],
+  baselineRef?: string,
 ): boolean {
   if (!approval.signature) {
     return false;
@@ -107,7 +110,7 @@ export function verifyApprovalSignature(
     timestamp: approval.at,
     workspaceFingerprint: approval.workspaceFingerprint,
   });
-  return loadApproverPublicKeys(workspaceRoot, extraKeys).some((publicKey) => {
+  return loadApproverPublicKeys(workspaceRoot, extraKeys, baselineRef).some((publicKey) => {
     try {
       return verify(null, Buffer.from(payload), publicKey, Buffer.from(approval.signature ?? "", "base64"));
     } catch {
@@ -116,25 +119,77 @@ export function verifyApprovalSignature(
   });
 }
 
-export function loadApproverPublicKeys(workspaceRoot?: string, extraKeys: string[] = []): string[] {
+const APPROVER_KEY_PATHS = ["approvers.pub", ".github/approvers.pub"];
+
+export function loadApproverPublicKeys(
+  workspaceRoot?: string,
+  extraKeys: string[] = [],
+  baselineRef?: string,
+): string[] {
   const keys: string[] = [...extraKeys];
-  const inline = process.env.EH_APPROVER_PUBLIC_KEY?.trim();
-  if (inline) {
-    keys.push(inline);
-  }
-  const configuredPath = process.env.EH_APPROVER_PUBKEY_PATH?.trim();
-  if (configuredPath && existsSync(configuredPath)) {
-    keys.push(readFileSync(configuredPath, "utf8"));
+  if (envPublicKeysAllowed()) {
+    const inline = process.env.EH_APPROVER_PUBLIC_KEY?.trim();
+    if (inline) {
+      keys.push(inline);
+    }
+    const configuredPath = process.env.EH_APPROVER_PUBKEY_PATH?.trim();
+    if (configuredPath && existsSync(configuredPath)) {
+      keys.push(readFileSync(configuredPath, "utf8"));
+    }
   }
   if (workspaceRoot) {
-    for (const relativePath of ["approvers.pub", join(".github", "approvers.pub")]) {
-      const candidate = join(workspaceRoot, relativePath);
-      if (existsSync(candidate)) {
-        keys.push(readFileSync(candidate, "utf8"));
+    const baseline = resolveBaseline(workspaceRoot, baselineRef);
+    for (const relativePath of APPROVER_KEY_PATHS) {
+      const content = readBaselineFile(workspaceRoot, baseline, relativePath);
+      if (content) {
+        keys.push(content);
       }
     }
   }
   return keys.flatMap(splitPublicKeys);
+}
+
+export function approverKeyFilesModified(workspaceRoot: string, baselineRef?: string): boolean {
+  const baseline = resolveBaseline(workspaceRoot, baselineRef);
+  const pathspec = APPROVER_KEY_PATHS;
+  const changed = [
+    gitOutput(workspaceRoot, ["diff", "--name-only", baseline, "--", ...pathspec]),
+    gitOutput(workspaceRoot, ["diff", "--cached", "--name-only", baseline, "--", ...pathspec]),
+    gitOutput(workspaceRoot, ["ls-files", "--others", "--exclude-standard", "--", ...pathspec]),
+  ]
+    .join("\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return changed.length > 0;
+}
+
+function envPublicKeysAllowed(): boolean {
+  return process.env.GITHUB_ACTIONS === "true" || process.env.CI === "true";
+}
+
+function readBaselineFile(workspaceRoot: string, baseline: string, relativePath: string): string | undefined {
+  try {
+    return execFileSync("git", ["show", `${baseline}:${relativePath}`], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function gitOutput(workspaceRoot: string, args: string[]): string {
+  try {
+    return execFileSync("git", args, {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return "";
+  }
 }
 
 function signApprovalPayload(payload: string, privateKeyPath: string): string {

@@ -7,7 +7,7 @@ import { createAttestation } from "../../protocol/attestation";
 import { readRunStatus } from "../../protocol/status";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { CANARY_CHECK_COMMAND, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 async function createCompletedRun(): Promise<{ root: string; runPath: string }> {
   const root = createGitWorkspace("extremely-hardcore status ");
@@ -143,6 +143,9 @@ test.each([
 ] as const)("human-decision status: $scenario", async ({ scenario, risk, decision, error }) => {
   const root = createGitWorkspace("extremely-hardcore decision status ");
   const approver = risk === "high" ? installTestApprover(root) : undefined;
+  if (approver) {
+    commitTestApprover(root);
+  }
   const runPath = join(root, ".extremely-hardcore", "runs", "decision");
   const run: RunDefinition = {
     schemaVersion: 1,

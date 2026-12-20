@@ -13,7 +13,7 @@ import { scanTripwires } from "../../protocol/tripwires";
 import { transitionToComplete } from "../../protocol/transition";
 import { validateCompletion } from "../../protocol/validate-run";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { createGitWorkspace, installTestApprover, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 const HOOK_PATH = join(import.meta.dir, "..", "..", "scripts", "stop-hook.ts");
@@ -246,6 +246,7 @@ describe("canary and approval hardening", () => {
         workspaceFingerprint: fingerprint,
         workspaceRoot: root,
         requireSignedApproval: true,
+        approverPublicKeys: [publicPem],
       });
       expect(unsigned.errors.map(({ code }) => code)).toContain("approval.unsigned");
 
@@ -270,6 +271,7 @@ describe("canary and approval hardening", () => {
         workspaceFingerprint: fingerprint,
         workspaceRoot: root,
         requireSignedApproval: true,
+        approverPublicKeys: [publicPem],
       });
       expect(signed.ok).toBe(true);
 
@@ -281,6 +283,7 @@ describe("canary and approval hardening", () => {
         workspaceFingerprint: fingerprint,
         workspaceRoot: root,
         requireSignedApproval: true,
+        approverPublicKeys: [publicPem],
       });
       expect(tampered.ok).toBe(false);
     } finally {
@@ -484,6 +487,207 @@ describe("B1-B4 signing and GitHub review blockers", () => {
         author_association: "OWNER",
       },
     ], head).ok).toBe(false);
+  });
+});
+
+describe("B2 baseline approver keys", () => {
+  const command = [
+    "bun",
+    "-e",
+    "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+  ];
+
+  async function prepareHighRisk(root: string, changeId: string): Promise<string> {
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    const runPath = writeRun(root, changeId, { risk: "high" });
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    return runPath;
+  }
+
+  function forceComplete(runPath: string, fingerprint: string): void {
+    writeFileSync(join(runPath, "transitions.jsonl"), `${JSON.stringify({
+      schemaVersion: 1,
+      transitionId: "forced",
+      from: "implemented",
+      to: "complete",
+      at: new Date().toISOString(),
+      workspaceFingerprint: fingerprint,
+      evidenceIds: [],
+    })}\n`);
+  }
+
+  test("rejects a working-tree or feature-branch key swap", async () => {
+    const root = workspace("hardening key swap ");
+    mkdirSync(join(root, ".github"), { recursive: true });
+    const baseline = installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "baseline key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+
+    const runPath = await prepareHighRisk(root, "key-swap");
+    const agent = installTestApprover(root, ".github/approvers.pub");
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed after key swap",
+    });
+
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
+    forceComplete(runPath, fingerprint);
+    expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
+
+    execFileSync("git", ["checkout", "-q", "--", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
+    writeFileSync(join(root, ".github", "approvers.pub"), agent.publicPem);
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "swap key"], { cwd: root });
+    const swappedFingerprint = computeWorkspaceFingerprint(root);
+    writeFileSync(join(runPath, "approvals.jsonl"), "");
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: swappedFingerprint,
+      reason: "self-signed after committed key swap",
+    });
+    const committed = validateCompletion(runPath, {
+      workspaceFingerprint: swappedFingerprint,
+      workspaceRoot: root,
+    });
+    expect(committed.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    void baseline;
+  });
+
+  test("rejects a newly added approvers.pub when the baseline has no key", async () => {
+    const root = workspace("hardening added key ");
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    const runPath = await prepareHighRisk(root, "added-key");
+    const agent = installTestApprover(root);
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed with a new key file",
+    });
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    forceComplete(runPath, fingerprint);
+    expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
+  });
+
+  test("ignores EH_APPROVER_PUBLIC_KEY outside CI", async () => {
+    const root = workspace("hardening env key ");
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    const runPath = await prepareHighRisk(root, "env-key");
+    const agent = installTestApprover(root);
+    const previousKey = process.env.EH_APPROVER_PUBLIC_KEY;
+    const previousCi = process.env.CI;
+    const previousActions = process.env.GITHUB_ACTIONS;
+    process.env.EH_APPROVER_PUBLIC_KEY = agent.publicPem;
+    delete process.env.CI;
+    delete process.env.GITHUB_ACTIONS;
+    try {
+      await captureEvidence({ runPath, criterionId: "checks-pass", command });
+      await recordCanary({
+        runPath,
+        file: "guard.ts",
+        find: "true",
+        replace: "false",
+        command,
+      });
+      const fingerprint = computeWorkspaceFingerprint(root);
+      recordSignedTestApproval(runPath, agent, {
+        approver: "agent",
+        decision: "approved",
+        workspaceFingerprint: fingerprint,
+        reason: "self-signed with env key",
+      });
+      const validation = validateCompletion(runPath, {
+        workspaceFingerprint: fingerprint,
+        workspaceRoot: root,
+      });
+      expect(validation.ok).toBe(false);
+    } finally {
+      if (previousKey === undefined) {
+        delete process.env.EH_APPROVER_PUBLIC_KEY;
+      } else {
+        process.env.EH_APPROVER_PUBLIC_KEY = previousKey;
+      }
+      if (previousCi === undefined) {
+        delete process.env.CI;
+      } else {
+        process.env.CI = previousCi;
+      }
+      if (previousActions === undefined) {
+        delete process.env.GITHUB_ACTIONS;
+      } else {
+        process.env.GITHUB_ACTIONS = previousActions;
+      }
+    }
+  });
+
+  test("accepts a signature from an unmodified baseline key", async () => {
+    const root = workspace("hardening baseline key ");
+    const approver = installTestApprover(root);
+    execFileSync("git", ["add", "approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "baseline key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    const runPath = await prepareHighRisk(root, "baseline-key");
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, approver, {
+      approver: "Alan Currie",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "signed with the baseline key",
+    });
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(true);
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(true);
   });
 });
 

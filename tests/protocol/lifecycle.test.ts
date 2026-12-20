@@ -5,7 +5,7 @@ import { captureEvidence } from "../../protocol/evidence";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import type { RunDefinition } from "../../protocol/types";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { CANARY_CHECK_COMMAND, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 function createRun(risk: RunDefinition["risk"]): { root: string; runPath: string } {
   const root = createGitWorkspace("extremely-hardcore lifecycle ");
@@ -57,6 +57,7 @@ test("allows a blocked run to resume after its blocker is resolved", () => {
 test("requires a fresh approval before a high-risk run can complete", async () => {
   const { root, runPath } = createRun("high");
   const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
@@ -82,6 +83,7 @@ test("requires a fresh approval before a high-risk run can complete", async () =
 test("invalidates a high-risk approval after a tracked workspace change", async () => {
   const { root, runPath } = createRun("high");
   const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",

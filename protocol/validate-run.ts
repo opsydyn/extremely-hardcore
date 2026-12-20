@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { loadApproverPublicKeys, readApprovals, verifyApprovalSignature } from "./approvals";
+import { approverKeyFilesModified, loadApproverPublicKeys, readApprovals, verifyApprovalSignature } from "./approvals";
 import { validateCanary } from "./canary";
 import { effectiveRisk } from "./gate";
 import type { GithubReviewBinding } from "./github-review";
@@ -212,7 +212,8 @@ export function validateCompletion(
     const githubApproved = options.githubReview?.ok === true;
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
-    const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? []);
+    const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? [], run.baselineRef);
+    const keyFilesModified = Boolean(workspaceRoot && approverKeyFilesModified(workspaceRoot, run.baselineRef));
     if (!approval && !githubApproved) {
       errors.push({
         code: "approval.required",
@@ -228,12 +229,17 @@ export function validateCompletion(
         code: "approval.rejected",
         message: `${approval.approvalId} approval was rejected`,
       });
+    } else if (!githubApproved && keyFilesModified) {
+      errors.push({
+        code: "approval.key-file-modified",
+        message: "approver public key files changed against the baseline; an authoritative GitHub approving review is required",
+      });
     } else if (!githubApproved && publicKeys.length === 0) {
       errors.push({
         code: "approval.missing-key",
         message: "high-risk completion requires a trusted approver public key or verified GitHub review",
       });
-    } else if (approval && !verifyApprovalSignature(runPath, approval, workspaceRoot, options.approverPublicKeys ?? []) && !githubApproved) {
+    } else if (approval && !verifyApprovalSignature(runPath, approval, workspaceRoot, options.approverPublicKeys ?? [], run.baselineRef) && !githubApproved) {
       errors.push({
         code: approval.signature ? "approval.invalid-signature" : "approval.unsigned",
         message: `${approval.approvalId} high-risk approval is unsigned or does not match the authorised public key`,
