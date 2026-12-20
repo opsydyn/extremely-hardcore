@@ -23,6 +23,7 @@
     "eh": "bun scripts/eh.ts",
     "eh:ci": "bun scripts/eh.ts ci",
     "eh:stop-hook": "bun scripts/stop-hook.ts",
+    "eh:ci-smoke": "bun scripts/eh-ci-smoke.ts",
     "evaluate": "bun scripts/evaluate.ts",
     "evaluate:review": "bun scripts/evaluate-review.ts",
     "evaluate:action-fixture": "bun scripts/evaluate-action-fixture.ts",

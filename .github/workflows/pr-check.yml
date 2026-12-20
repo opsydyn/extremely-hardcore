@@ -25,13 +25,7 @@ jobs:
       - run: bun run validate
       - run: bun run test
       - run: bun run --no-install tsc --noEmit
-      - name: eh tripwire gate
+      - name: eh tripwire report
         run: bun run eh tripwires
-      - name: eh ci
-        env:
-          EH_RUN_PATH: ${{ vars.EH_RUN_PATH }}
-        run: |
-          if [ -n "$EH_RUN_PATH" ]; then
-            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
-            bun run eh stop-hook "$EH_RUN_PATH"
-          fi
+      - name: eh ci smoke
+        run: bun scripts/eh-ci-smoke.ts

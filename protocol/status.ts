@@ -33,7 +33,7 @@ export function readRunStatus(runPath: string, options: RunStatusOptions): RunSt
   const currentApproval = approvals.at(-1);
   const covered = run.acceptanceCriteria.filter((criterion) => criterion.evidenceIds.length > 0).length;
   const openBlockers = run.blockers.filter((blocker) => blocker.status === "open").length;
-  const risk = effectiveRisk(run.risk, tryScanTripwires(tryRoot(runPath) ?? runPath));
+  const risk = effectiveRisk(run.risk, tryScanTripwires(tryRoot(runPath) ?? runPath, { baselineRef: run.baselineRef }));
   const nextAction = getNextAction({
     state,
     risk,

@@ -8,8 +8,8 @@ const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 const CONTENT_PATTERNS: Array<{ reason: string; match: string; pattern: RegExp }> = [
-  { reason: "test-skip", match: ".skip", pattern: /(?:\.skip(?:If)?\s*\(|\b(?:xit|xdescribe)\s*\(|test\.(?:todo|if|failing)\s*\(|(?:test|it|describe)\s*\[\s*['"]skip['"]\s*\])/ },
-  { reason: "test-only", match: ".only", pattern: /(?:\.only\s*\(|(?:test|it|describe)\s*\[\s*['"]only['"]\s*\])/ },
+  { reason: "test-skip", match: ".skip", pattern: /(?:\.(?:skip|todo|failing|if)(?:If)?(?:\.each)?\s*\(|\b(?:xit|xdescribe)\s*\(|(?:test|it|describe)\.(?:todo|failing|if|todoIf|failingIf|skipIf|skip\.each|todo\.each)\s*\(|(?:test|it|describe)\s*\[\s*['"]skip['"]\s*\])/ },
+  { reason: "test-only", match: ".only", pattern: /(?:\.only(?:\.each)?\s*\(|(?:test|it|describe)\.only\.each\s*\(|(?:test|it|describe)\s*\[\s*['"]only['"]\s*\])/ },
   { reason: "ts-ignore", match: "@ts-ignore", pattern: /@ts-ignore\b/ },
   { reason: "ts-expect-error", match: "@ts-expect-error", pattern: /@ts-expect-error\b/ },
   { reason: "ts-nocheck", match: "@ts-nocheck", pattern: /@ts-nocheck\b/ },
@@ -19,9 +19,14 @@ const CONTENT_PATTERNS: Array<{ reason: string; match: string; pattern: RegExp }
 
 const ASSERTION_PATTERN = /\b(expect|assert|toBe|toEqual|toContain|toThrow)\b/;
 const GATE_PATH_PATTERN =
-  /^(protocol\/|scripts\/|tests\/(?:.*\/)?support[^/]*$|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig.*\.json$|moon\.yml$|\.moon\/|\.github\/workflows\/|\.claude\/|stryker.*\.(?:json|js|mjs|cjs|ts)$|vitest\.config\.[^/]+$|oxlint.*\.(?:json|jsonc)$|\.oxlintrc(?:\.[^/]+)?$)/;
+  /^(protocol\/|scripts\/|tests\/(?:.*\/)?support[^/]*$|(?:.*\/)?package\.json$|bun\.lock$|bun\.lockb$|(?:.*\/)?bunfig\.toml$|tsconfig.*\.json$|moon\.yml$|\.moon\/|\.github\/workflows\/|\.claude\/|\.gitignore$|AGENTS\.md$|stryker.*\.(?:json|js|mjs|cjs|ts)$|vitest\.config\.[^/]+$|oxlint.*\.(?:json|jsonc)$|\.oxlintrc(?:\.[^/]+)?$)/;
+const TEST_FILE_PATTERN = /(?:^|\/)[^/]+\.(?:test|spec)\.[^/]+$/;
 
-export function scanTripwires(startPath: string): TripwireFinding[] {
+export type TripwireScanOptions = {
+  baselineRef?: string;
+};
+
+export function scanTripwires(startPath: string, options: TripwireScanOptions = {}): TripwireFinding[] {
   const root = findWorkspaceRoot(startPath);
   const findings: TripwireFinding[] = [];
   const seen = new Set<string>();
@@ -33,7 +38,7 @@ export function scanTripwires(startPath: string): TripwireFinding[] {
     }
   };
 
-  const baseline = resolveBaseline(root);
+  const baseline = resolveBaseline(root, options.baselineRef);
   const pathspec = [".", ":(exclude).extremely-hardcore/**"];
   for (const revision of [baseline, "HEAD"]) {
     const nameStatus = gitBuffer(root, ["diff", "--name-status", "-M", "-z", revision, "--", ...pathspec]);
@@ -42,6 +47,16 @@ export function scanTripwires(startPath: string): TripwireFinding[] {
         add({
           file: change.file,
           reason: change.status.startsWith("D") ? "gate-or-ci-deleted" : "gate-or-ci-modified",
+          match: change.from ? `${change.from} -> ${change.file}` : change.file,
+        });
+      }
+      if (
+        change.status.startsWith("R") &&
+        ((change.from && TEST_FILE_PATTERN.test(change.from)) || TEST_FILE_PATTERN.test(change.file))
+      ) {
+        add({
+          file: change.file,
+          reason: "test-renamed",
           match: change.from ? `${change.from} -> ${change.file}` : change.file,
         });
       }
@@ -97,9 +112,9 @@ export function scanTripwires(startPath: string): TripwireFinding[] {
   return findings;
 }
 
-export function tryScanTripwires(startPath: string): TripwireFinding[] {
+export function tryScanTripwires(startPath: string, options: TripwireScanOptions = {}): TripwireFinding[] {
   try {
-    return scanTripwires(startPath);
+    return scanTripwires(startPath, options);
   } catch (error) {
     return [{
       file: startPath,
@@ -123,7 +138,13 @@ function scanLines(
   }
 }
 
-function resolveBaseline(root: string): string {
+function resolveBaseline(root: string, baselineRef?: string): string {
+  const githubBase = process.env.GITHUB_BASE_SHA?.trim();
+  for (const candidate of [githubBase, baselineRef]) {
+    if (candidate && commitExists(root, candidate)) {
+      return candidate;
+    }
+  }
   for (const candidate of ["origin/main", "main"]) {
     try {
       return gitText(root, ["merge-base", "HEAD", candidate]).trim();
@@ -206,6 +227,15 @@ function splitDiff(diff: string): FileDiff[] {
     }
   }
   return files;
+}
+
+function commitExists(root: string, revision: string): boolean {
+  try {
+    gitText(root, ["cat-file", "-e", `${revision}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function gitText(cwd: string, args: string[]): string {

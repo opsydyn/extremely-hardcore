@@ -242,7 +242,7 @@ The demo uses the real `eh` CLI and the real protocol files. Its full descriptio
 
 ## 8. Optional CLI workflow
 
-There is currently no `eh init` command. A run is a directory containing a `run.json` definition plus generated evidence, logs, transitions, and optional approvals.
+A run is a directory containing a `run.json` definition plus generated evidence, logs, transitions, and optional approvals. `eh init` stamps `runId` and `baselineRef` from the current HEAD so later tripwire scans can diff against the run start.
 
 For a disposable smoke run, copy the example definition and use its two criteria:
 
@@ -250,6 +250,7 @@ For a disposable smoke run, copy the example definition and use its two criteria
 RUN_PATH=".extremely-hardcore/runs/user-guide-smoke"
 mkdir -p "$RUN_PATH"
 cp examples/proof-carrying-completion/run.json "$RUN_PATH/run.json"
+bun run eh init "$RUN_PATH"
 
 bun run eh evidence "$RUN_PATH" criterion-a -- bun run check
 bun run eh evidence "$RUN_PATH" criterion-b -- bun run test
@@ -284,6 +285,8 @@ bun run eh approve "$RUN_PATH" \
   --reason "reviewed the current evidence and completion scope"
 bun run eh transition "$RUN_PATH" complete
 ```
+
+Out-of-band trust is optional and fail-closed when configured. Keep the approver private key outside the repository, publish the public key through `EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or `.extremely-hardcore/approvers.pub`, and sign with `--signature` or `EH_APPROVER_PRIVATE_KEY_PATH`. CI can instead bind a GitHub approving review to the current HEAD SHA. Unsigned local approvals remain valid only when no authorised public key is configured and `--require-signed-approval` is unset.
 
 ### Record a real change
 

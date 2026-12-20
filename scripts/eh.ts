@@ -1,31 +1,35 @@
 #!/usr/bin/env bun
 
 import { captureEvidence } from "../protocol/evidence";
-import { recordApproval } from "../protocol/approvals";
+import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals";
 import { createAttestation } from "../protocol/attestation";
 import { writeEvidenceBundle } from "../protocol/bundle";
 import { recordCanary } from "../protocol/canary";
+import { loadGithubPullReviews, verifyGithubApprovingReview } from "../protocol/github-review";
+import { initRun } from "../protocol/init-run";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
 import { readRunStatus, type RunStatus } from "../protocol/status";
 import { discoverRunPath, evaluateStopHook } from "../protocol/stop-hook";
 import { scanTripwires } from "../protocol/tripwires";
 import type { RunState, ValidationResult } from "../protocol/types";
-import { validateCompletion } from "../protocol/validate-run";
+import { readRun, validateCompletion } from "../protocol/validate-run";
 import { computeWorkspaceFingerprint, findWorkspaceRoot } from "../protocol/workspace-fingerprint";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const USAGE = `usage:
+  eh init <run-path>
   eh evidence <run-path> <criterion-id> [--verdict ratstack|spock|moon|mutation] [--report <path>] -- <command> [args...]
-  eh validate <run-path>
+  eh validate <run-path> [--require-signed-approval]
   eh status <run-path>
-  eh approve <run-path> --approver <name> --decision approved|rejected --reason <text>
+  eh approve <run-path> --approver <name> --decision approved|rejected --reason <text> [--signature <base64>]
   eh transition <run-path> <target> [--reason <text>]
   eh summary <run-path>
   eh attest <run-path> [output-path]
-  eh ci [run-path] [output-directory]
+  eh ci [run-path] [output-directory] [--require-signed-approval]
   eh canary <run-path> --file <path> --find <text> --replace <text> -- <command> [args...]
-  eh tripwires [run-path]
+  eh tripwires [run-path] [--fail-on-escalation]
   eh stop-hook [run-path]`;
 
 class UsageError extends Error {}
@@ -33,6 +37,9 @@ class UsageError extends Error {}
 export async function main(args: string[]): Promise<number> {
   try {
     const [command, ...rest] = args;
+    if (command === "init") {
+      return initCommand(rest);
+    }
     if (command === "evidence") {
       return await evidenceCommand(rest);
     }
@@ -55,7 +62,7 @@ export async function main(args: string[]): Promise<number> {
       return attestCommand(rest);
     }
     if (command === "ci") {
-      return ciCommand(rest);
+      return await ciCommand(rest);
     }
     if (command === "canary") {
       return await canaryCommand(rest);
@@ -108,16 +115,28 @@ async function evidenceCommand(args: string[]): Promise<number> {
   return evidence.verdict && !evidence.verdict.ok ? 1 : evidence.exitCode;
 }
 
-function validateCommand(args: string[]): number {
+function initCommand(args: string[]): number {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
+    throw new UsageError(USAGE);
+  }
+  const run = initRun(runPath);
+  console.log(`run initialised (${run.runId ?? run.changeId}) baseline=${run.baselineRef}`);
+  return 0;
+}
+
+function validateCommand(args: string[]): number {
+  const requireSignedApproval = args.includes("--require-signed-approval");
+  const positional = args.filter((argument) => argument !== "--require-signed-approval");
+  const [runPath] = positional;
+  if (!runPath || positional.length !== 1) {
     throw new UsageError(USAGE);
   }
 
   const workspaceRoot = findWorkspaceRoot(runPath);
   const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
   writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
-  const result = validateCompletion(runPath, { workspaceFingerprint, workspaceRoot });
+  const result = validateCompletion(runPath, { workspaceFingerprint, workspaceRoot, requireSignedApproval });
   if (!result.ok) {
     printErrors(result);
     return 1;
@@ -177,10 +196,11 @@ function approveCommand(args: string[]): number {
   if (!runPath) {
     throw new UsageError(USAGE);
   }
-  const values = parseFlags(flags, ["--approver", "--decision", "--reason"]);
+  const values = parseFlags(flags, ["--approver", "--decision", "--reason", "--signature"]);
   const decision = values.get("--decision");
   const approver = values.get("--approver");
   const reason = values.get("--reason");
+  const signature = values.get("--signature");
   if (
     !approver ||
     !reason ||
@@ -188,12 +208,19 @@ function approveCommand(args: string[]): number {
   ) {
     throw new UsageError(USAGE);
   }
+  const workspaceFingerprint = computeWorkspaceFingerprint(runPath);
+  const timestamp = new Date().toISOString();
+  if (signature) {
+    canonicalApprovalPayload(runPath, { approver, decision, timestamp, workspaceFingerprint });
+  }
   const approval = recordApproval(runPath, {
     approver,
     decision,
     gate: "complete",
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint,
     reason,
+    timestamp,
+    ...(signature ? { signature } : {}),
   });
   console.log(`${approval.decision} approval recorded (${approval.approvalId})`);
   return 0;
@@ -228,22 +255,36 @@ function attestCommand(args: string[]): number {
   return attestation.valid ? 0 : 1;
 }
 
-function ciCommand(args: string[]): number {
-  if (args.length > 2) {
+async function ciCommand(args: string[]): Promise<number> {
+  const requireSignedApproval = args.includes("--require-signed-approval");
+  const positional = args.filter((argument) => argument !== "--require-signed-approval");
+  if (positional.length > 2) {
     throw new UsageError(USAGE);
   }
-  const explicitRunPath = args[0] && looksLikeRunPath(args[0]) ? args[0] : undefined;
+  const explicitRunPath = positional[0] && looksLikeRunPath(positional[0]) ? positional[0] : undefined;
   const runPath = resolveRunPath(explicitRunPath);
-  const outputDirectory = explicitRunPath ? args[1] : args[0];
+  const outputDirectory = explicitRunPath ? positional[1] : positional[0];
   const workspaceRoot = findWorkspaceRoot(runPath);
   const directory = resolve(
     outputDirectory ?? join(workspaceRoot, ".extremely-hardcore", "ci"),
   );
   mkdirSync(directory, { recursive: true });
   const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
+  const reviews = await loadGithubPullReviews();
+  const githubReview = reviews
+    ? verifyGithubApprovingReview(
+        reviews,
+        execFileSync("git", ["rev-parse", "HEAD"], { cwd: workspaceRoot, encoding: "utf8" }).trim(),
+      )
+    : undefined;
   const bundle = writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
   const status = getStatus(runPath);
-  const attestation = createAttestation(runPath, { workspaceFingerprint, workspaceRoot });
+  const attestation = createAttestation(runPath, {
+    workspaceFingerprint,
+    workspaceRoot,
+    requireSignedApproval,
+    githubReview,
+  });
   writeFileSync(join(directory, "summary.txt"), `${formatSummary(status)}\n`);
   writeFileSync(join(directory, "attestation.json"), `${JSON.stringify(attestation, null, 2)}\n`);
   writeFileSync(join(directory, "bundle.json"), `${JSON.stringify(bundle, null, 2)}\n`);
@@ -280,13 +321,25 @@ async function canaryCommand(args: string[]): Promise<number> {
 }
 
 function tripwiresCommand(args: string[]): number {
-  if (args.length > 1) {
+  const failOnEscalation = args.includes("--fail-on-escalation");
+  const positional = args.filter((argument) => argument !== "--fail-on-escalation");
+  if (positional.length > 1) {
     throw new UsageError(USAGE);
   }
-  const start = args[0] ?? process.cwd();
-  const findings = scanTripwires(start);
-  console.log(JSON.stringify({ findings, escalated: findings.length > 0 }, null, 2));
-  return 0;
+  const start = positional[0] ?? process.cwd();
+  let baselineRef: string | undefined;
+  try {
+    const runPath = positional[0] && looksLikeRunPath(positional[0]) ? positional[0] : discoverRunPath(process.cwd());
+    if (runPath) {
+      baselineRef = readRun(runPath).baselineRef;
+    }
+  } catch {
+    baselineRef = undefined;
+  }
+  const findings = scanTripwires(start, { baselineRef });
+  const escalated = findings.length > 0;
+  console.log(JSON.stringify({ findings, escalated }, null, 2));
+  return failOnEscalation && escalated ? 1 : 0;
 }
 
 function stopHookCommand(args: string[]): number {

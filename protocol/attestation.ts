@@ -5,6 +5,7 @@ import { effectiveRisk } from "./gate";
 import { deriveCurrentState, readTransitions } from "./transition";
 import { tryScanTripwires } from "./tripwires";
 import { readRun, validateCompletion } from "./validate-run";
+import type { GithubReviewBinding } from "./github-review";
 import type { RunState, ValidationResult } from "./types";
 import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 
@@ -31,6 +32,8 @@ export type RunAttestation = {
 export type AttestationOptions = {
   workspaceFingerprint: string;
   workspaceRoot?: string;
+  requireSignedApproval?: boolean;
+  githubReview?: GithubReviewBinding;
 };
 
 export function createAttestation(runPath: string, options: AttestationOptions): RunAttestation {
@@ -42,7 +45,7 @@ export function createAttestation(runPath: string, options: AttestationOptions):
     .map((path) => digestArtifact(runPath, path));
   const workspaceRoot = options.workspaceRoot ?? tryFindWorkspaceRoot(runPath);
   const tripwires = workspaceRoot
-    ? tryScanTripwires(workspaceRoot)
+    ? tryScanTripwires(workspaceRoot, { baselineRef: run.baselineRef })
     : [{ file: runPath, reason: "scan-error", match: "workspace root could not be resolved" }];
   return {
     schemaVersion: 1,
@@ -56,7 +59,7 @@ export function createAttestation(runPath: string, options: AttestationOptions):
     validation,
     artifacts,
     limitations: [
-      "local traceability only; this file is not a cryptographic signature",
+      "attestation file is derived local traceability; high-risk approval may carry an out-of-band Ed25519 signature",
       "derived from the current workspace and run directory",
       "agent identity, command ownership, sandbox enforcement, and provider compliance are not attested",
     ],

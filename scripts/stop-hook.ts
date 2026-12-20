@@ -4,11 +4,8 @@ import { evaluateStopHook } from "../protocol/stop-hook";
 
 export async function runStopHook(argv: string[], stdinText = ""): Promise<number> {
   try {
-    const payload = parseHookPayload(stdinText);
-    if (payload?.stop_hook_active === true) {
-      return 0;
-    }
-    const runPath = argv[0] ?? (typeof payload?.run_path === "string" ? payload.run_path : undefined);
+    parseHookPayload(stdinText);
+    const runPath = argv[0];
     const result = evaluateStopHook(process.cwd(), runPath);
     for (const message of result.messages) {
       console.error(message);

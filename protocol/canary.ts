@@ -85,9 +85,11 @@ export async function recordCanary(options: RecordCanaryOptions): Promise<Canary
     throw new Error("canary failed to restore the original file");
   }
 
+  const run = readRun(options.runPath);
   const canary: CanaryRecord = {
     schemaVersion: SCHEMA_VERSION,
     canaryId: randomUUID(),
+    runId: run.runId ?? run.changeId,
     at: new Date().toISOString(),
     file: options.file,
     find: options.find,
@@ -154,6 +156,20 @@ export function validateCanary(runPath: string, workspaceFingerprint: string): V
       message: `${canary.canaryId} canary belongs to a different workspace fingerprint`,
     });
   }
+  const run = readRun(runPath);
+  const expectedRunId = run.runId ?? run.changeId;
+  if (canary.runId !== expectedRunId) {
+    errors.push({
+      code: "canary.run-mismatch",
+      message: `${canary.canaryId} canary belongs to run ${canary.runId}, not ${expectedRunId}`,
+    });
+  }
+  if (!commandMatchesPassingEvidence(runPath, canary.command.executable, canary.command.args)) {
+    errors.push({
+      code: "canary.evidence-mismatch",
+      message: `${canary.canaryId} canary command no longer matches passing evidence in this run`,
+    });
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -213,6 +229,7 @@ function parseCanaryRecord(value: unknown): CanaryRecord {
   if (
     value.schemaVersion !== 1 ||
     typeof value.canaryId !== "string" ||
+    typeof value.runId !== "string" ||
     typeof value.at !== "string" ||
     typeof value.file !== "string" ||
     typeof value.find !== "string" ||

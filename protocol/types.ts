@@ -36,6 +36,8 @@ export type Blocker = {
 export type RunDefinition = {
   schemaVersion: typeof SCHEMA_VERSION;
   changeId: string;
+  runId?: string;
+  baselineRef?: string;
   initialState: "implemented";
   risk: Risk;
   riskAssessment?: RiskAssessment;
@@ -54,6 +56,9 @@ export type ApprovalRecord = {
   at: string;
   workspaceFingerprint: string;
   reason: string;
+  runId?: string;
+  signature?: string;
+  publicKeyFingerprint?: string;
 };
 
 export type VerdictKind = "ratstack" | "spock" | "moon" | "mutation";
@@ -81,6 +86,7 @@ export type TripwireFinding = {
 export type CanaryRecord = {
   schemaVersion: typeof SCHEMA_VERSION;
   canaryId: string;
+  runId: string;
   at: string;
   file: string;
   find: string;
@@ -124,6 +130,8 @@ export type EvidenceRecord = {
   truncated: boolean;
   verdictKind?: VerdictKind;
   verdict?: StructuredVerdict;
+  reportPath?: string;
+  reportSha256?: string;
 };
 
 export type ValidationError = {

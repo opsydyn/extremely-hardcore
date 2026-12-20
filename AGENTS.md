@@ -28,8 +28,14 @@ approval gates for consequential work and existing protocol runs. Load only
 applicable skills, reuse equivalent records from other required workflows, and
 continue authorised work through relevant verification without extra stage approvals.
 
-When a protocol run exists, capture recognised Moon, Rat Stack, Spock, or mutation
-commands through `eh evidence` so structured verdicts are stored with the host log.
+When a protocol run exists, stamp `baselineRef` with `eh init`, then capture
+recognised Moon, Rat Stack, Spock, or mutation commands through `eh evidence` so
+structured verdicts are stored with the host log and any `--report` artefact.
 High-risk completion needs a fingerprint-bound `eh canary` record as well as human
-approval. Agents should finish with `eh stop-hook`; exit 2 means proof is missing,
-stale, or failing.
+approval. When an authorised public key is configured, or `--require-signed-approval`
+is set, that approval must carry an Ed25519 signature over the canonical run
+payload, or CI may bind a GitHub approving review to the exact HEAD SHA. Private
+keys stay outside the repository. Agents should finish with `eh stop-hook`; exit 2
+means proof is missing, stale, or failing. `stop_hook_active` does not skip
+validation, and `run_path` must stay inside this repository's
+`.extremely-hardcore/runs/` directory.

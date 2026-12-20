@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "./schema-version";
-import type { ApprovalRecord, ApprovalDecision } from "./types";
+import type { ApprovalDecision, ApprovalRecord, CanaryRecord, EvidenceRecord, RunDefinition } from "./types";
+import { findWorkspaceRoot } from "./workspace-fingerprint";
 
 export type RecordApprovalOptions = {
   approver: string;
@@ -10,21 +11,54 @@ export type RecordApprovalOptions = {
   gate: "complete";
   workspaceFingerprint: string;
   reason: string;
+  signature?: string;
+  timestamp?: string;
+  privateKeyPath?: string;
+};
+
+export type CanonicalApprovalInput = {
+  approver: string;
+  decision: ApprovalDecision;
+  timestamp: string;
+  workspaceFingerprint: string;
+};
+
+export type ApprovalPayload = {
+  runId: string;
+  workspaceFingerprint: string;
+  evidenceDigests: Record<string, string>;
+  canaryDigest: string;
+  approver: string;
+  decision: ApprovalDecision;
+  timestamp: string;
 };
 
 export function recordApproval(runPath: string, options: RecordApprovalOptions): ApprovalRecord {
   if (!options.approver.trim() || !options.reason.trim()) {
     throw new Error("approval approver and reason are required");
   }
+  const timestamp = options.timestamp ?? new Date().toISOString();
+  const run = readRunFile(runPath);
+  const payload = canonicalApprovalPayload(runPath, {
+    approver: options.approver.trim(),
+    decision: options.decision,
+    timestamp,
+    workspaceFingerprint: options.workspaceFingerprint,
+  });
+  const privateKeyPath = options.privateKeyPath ?? process.env.EH_APPROVER_PRIVATE_KEY_PATH;
+  const signature = options.signature ?? (privateKeyPath ? signApprovalPayload(payload, privateKeyPath) : undefined);
   const approval: ApprovalRecord = {
     schemaVersion: SCHEMA_VERSION,
     approvalId: randomUUID(),
     approver: options.approver.trim(),
     decision: options.decision,
     gate: options.gate,
-    at: new Date().toISOString(),
+    at: timestamp,
     workspaceFingerprint: options.workspaceFingerprint,
     reason: options.reason.trim(),
+    runId: run.runId ?? run.changeId,
+    ...(signature ? { signature } : {}),
+    ...(signature ? { publicKeyFingerprint: publicKeyFingerprint(loadApproverPublicKeys()[0]) } : {}),
   };
   appendFileSync(join(runPath, "approvals.jsonl"), `${JSON.stringify(approval)}\n`);
   return approval;
@@ -39,4 +73,127 @@ export function readApprovals(runPath: string): ApprovalRecord[] {
     .split("\n")
     .filter((line) => line.trim().length > 0)
     .map((line) => JSON.parse(line) as ApprovalRecord);
+}
+
+export function canonicalApprovalPayload(runPath: string, input: CanonicalApprovalInput): string {
+  const run = readRunFile(runPath);
+  const payload: ApprovalPayload = {
+    runId: run.runId ?? run.changeId,
+    workspaceFingerprint: input.workspaceFingerprint,
+    evidenceDigests: collectEvidenceDigests(runPath, run),
+    canaryDigest: currentCanaryDigest(runPath),
+    approver: input.approver,
+    decision: input.decision,
+    timestamp: input.timestamp,
+  };
+  return JSON.stringify(payload);
+}
+
+export function signedApprovalRequired(requireSignedApproval = false): boolean {
+  return requireSignedApproval || loadApproverPublicKeys().length > 0;
+}
+
+export function verifyApprovalSignature(runPath: string, approval: ApprovalRecord): boolean {
+  if (!approval.signature) {
+    return false;
+  }
+  const payload = canonicalApprovalPayload(runPath, {
+    approver: approval.approver,
+    decision: approval.decision,
+    timestamp: approval.at,
+    workspaceFingerprint: approval.workspaceFingerprint,
+  });
+  return loadApproverPublicKeys().some((publicKey) => {
+    try {
+      return verify(null, Buffer.from(payload), publicKey, Buffer.from(approval.signature ?? "", "base64"));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function loadApproverPublicKeys(startPath = process.cwd()): string[] {
+  const keys: string[] = [];
+  const inline = process.env.EH_APPROVER_PUBLIC_KEY?.trim();
+  if (inline) {
+    keys.push(inline);
+  }
+  const configuredPath = process.env.EH_APPROVER_PUBKEY_PATH?.trim();
+  if (configuredPath && existsSync(configuredPath)) {
+    keys.push(readFileSync(configuredPath, "utf8"));
+  }
+  try {
+    const root = findWorkspaceRoot(startPath);
+    const defaultPath = join(root, ".extremely-hardcore", "approvers.pub");
+    if (existsSync(defaultPath)) {
+      keys.push(readFileSync(defaultPath, "utf8"));
+    }
+  } catch {
+    // Public-key discovery is optional when the workspace root is unavailable.
+  }
+  return keys.flatMap(splitPublicKeys);
+}
+
+function signApprovalPayload(payload: string, privateKeyPath: string): string {
+  const privateKey = createPrivateKey(readFileSync(privateKeyPath));
+  return sign(null, Buffer.from(payload), privateKey).toString("base64");
+}
+
+function readRunFile(runPath: string): RunDefinition {
+  return JSON.parse(readFileSync(join(runPath, "run.json"), "utf8")) as RunDefinition;
+}
+
+function collectEvidenceDigests(runPath: string, run: RunDefinition): Record<string, string> {
+  const digests: Record<string, string> = {};
+  for (const criterion of run.acceptanceCriteria) {
+    for (const evidenceId of criterion.evidenceIds) {
+      const evidencePath = join(runPath, "evidence", `${evidenceId}.json`);
+      if (!existsSync(evidencePath)) {
+        digests[evidenceId] = "missing";
+        continue;
+      }
+      const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as EvidenceRecord;
+      digests[evidenceId] = evidence.reportSha256
+        ? `${evidence.logSha256}:${evidence.reportSha256}`
+        : evidence.logSha256;
+    }
+  }
+  return Object.fromEntries(Object.entries(digests).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+function currentCanaryDigest(runPath: string): string {
+  const path = join(runPath, "canaries.jsonl");
+  if (!existsSync(path)) {
+    return "";
+  }
+  const lines = readFileSync(path, "utf8").split("\n").filter((line) => line.trim().length > 0);
+  const last = lines.at(-1);
+  if (!last) {
+    return "";
+  }
+  const canary = JSON.parse(last) as CanaryRecord;
+  return createHash("sha256").update(JSON.stringify(canary)).digest("hex");
+}
+
+function splitPublicKeys(value: string): string[] {
+  if (!value.includes("BEGIN PUBLIC KEY")) {
+    return [value];
+  }
+  return value
+    .split(/-----END PUBLIC KEY-----/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => `${part}\n-----END PUBLIC KEY-----\n`);
+}
+
+function publicKeyFingerprint(publicKey: string | undefined): string | undefined {
+  if (!publicKey) {
+    return undefined;
+  }
+  try {
+    const key = createPublicKey(publicKey);
+    return createHash("sha256").update(key.export({ type: "spki", format: "der" })).digest("hex");
+  } catch {
+    return undefined;
+  }
 }

@@ -7,9 +7,15 @@ on:
         description: Path to the committed change run directory
         required: true
         type: string
+      require_signed_approval:
+        description: Reject unsigned or tampered high-risk approvals
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   validate-run:
@@ -26,7 +32,14 @@ jobs:
       - name: eh ci
         env:
           EH_RUN_PATH: ${{ inputs.run_path }}
-        run: bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EH_REQUIRE_SIGNED_APPROVAL: ${{ inputs.require_signed_approval }}
+        run: |
+          if [ "$EH_REQUIRE_SIGNED_APPROVAL" = "true" ]; then
+            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts" --require-signed-approval
+          else
+            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
+          fi
       - name: eh stop-hook
         env:
           EH_RUN_PATH: ${{ inputs.run_path }}

@@ -13,7 +13,7 @@ export function writeEvidenceBundle(
   workspaceRoot: string,
 ): EvidenceBundle {
   const run = readRun(runPath);
-  const tripwires = tryScanTripwires(workspaceRoot);
+  const tripwires = tryScanTripwires(workspaceRoot, { baselineRef: run.baselineRef });
   const verdicts = run.acceptanceCriteria.flatMap((criterion) =>
     criterion.evidenceIds.flatMap((evidenceId) => {
       try {

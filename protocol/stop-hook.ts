@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { deriveCurrentState, readTransitions } from "./transition";
 import { readRun, validateCompletion } from "./validate-run";
 import { computeWorkspaceFingerprint, findWorkspaceRoot } from "./workspace-fingerprint";
@@ -9,9 +9,29 @@ export type StopHookResult = {
   messages: string[];
 };
 
+export function confineRunPath(startPath: string, candidate: string): string {
+  const root = findWorkspaceRoot(startPath);
+  const runsDir = resolve(root, ".extremely-hardcore", "runs");
+  if (!existsSync(runsDir)) {
+    throw new Error("run_path must be confined to the current repository runs directory");
+  }
+  const resolvedRuns = realpathSync(runsDir);
+  const resolvedCandidate = existsSync(candidate) ? realpathSync(resolve(candidate)) : resolve(candidate);
+  const relativePath = relative(resolvedRuns, resolvedCandidate);
+  if (
+    relativePath.length === 0 ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`) ||
+    isAbsolute(relativePath)
+  ) {
+    throw new Error("run_path must be confined to the current repository runs directory");
+  }
+  return resolvedCandidate;
+}
+
 export function discoverRunPath(startPath: string, explicit?: string): string | undefined {
   if (explicit) {
-    return explicit;
+    return confineRunPath(startPath, explicit);
   }
   const root = findWorkspaceRoot(startPath);
   const runsDir = join(root, ".extremely-hardcore", "runs");
@@ -24,7 +44,11 @@ export function discoverRunPath(startPath: string, explicit?: string): string | 
   return runs.length === 1 ? runs[0] : undefined;
 }
 
-export function evaluateStopHook(startPath: string, runPath?: string): StopHookResult {
+export function evaluateStopHook(
+  startPath: string,
+  runPath?: string,
+  options: { requireSignedApproval?: boolean } = {},
+): StopHookResult {
   try {
     const resolved = discoverRunPath(startPath, runPath);
     if (!resolved) {
@@ -37,11 +61,15 @@ export function evaluateStopHook(startPath: string, runPath?: string): StopHookR
       };
     }
 
-    const workspaceRoot = findWorkspaceRoot(resolved);
+    const workspaceRoot = findWorkspaceRoot(startPath);
     const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
     const run = readRun(resolved);
     const state = deriveCurrentState(run.initialState, readTransitions(resolved));
-    const validation = validateCompletion(resolved, { workspaceFingerprint, workspaceRoot });
+    const validation = validateCompletion(resolved, {
+      workspaceFingerprint,
+      workspaceRoot,
+      requireSignedApproval: options.requireSignedApproval,
+    });
     if (state === "complete" && validation.ok) {
       return { exitCode: 0, messages: [] };
     }

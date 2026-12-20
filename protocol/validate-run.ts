@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { readApprovals } from "./approvals";
+import { readApprovals, signedApprovalRequired, verifyApprovalSignature } from "./approvals";
 import { validateCanary } from "./canary";
 import { effectiveRisk } from "./gate";
+import { verifyGithubApprovingReview, type GithubReview, type GithubReviewBinding } from "./github-review";
 import { classifyRisk } from "./risk";
 import { tryScanTripwires } from "./tripwires";
 import type { EvidenceRecord, RunDefinition, StructuredVerdict, ValidationError, ValidationResult, VerdictKind } from "./types";
@@ -13,6 +15,8 @@ import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 export type CompletionValidationOptions = {
   workspaceFingerprint: string;
   workspaceRoot?: string;
+  requireSignedApproval?: boolean;
+  githubReview?: GithubReviewBinding;
 };
 
 export function validateCompletion(
@@ -120,13 +124,34 @@ export function validateCompletion(
         });
         continue;
       }
+      let reportText: string | undefined;
+      if (evidence.reportPath || evidence.reportSha256) {
+        try {
+          const report = readEvidenceReport(runPath, evidence.reportPath ?? "");
+          const reportDigest = createHash("sha256").update(report).digest("hex");
+          if (!evidence.reportSha256 || reportDigest !== evidence.reportSha256) {
+            errors.push({
+              code: "evidence.report-digest-mismatch",
+              message: `${evidenceId} report digest does not match ${evidence.reportPath ?? "missing report"}`,
+            });
+            continue;
+          }
+          reportText = report.toString("utf8");
+        } catch (error) {
+          errors.push({
+            code: isMissingFile(error) ? "evidence.report-missing" : "evidence.report-invalid",
+            message: `${evidenceId} report artefact is missing or not a canonical regular file`,
+          });
+          continue;
+        }
+      }
       const recognised = recognisedVerdictKind({
         executable: evidence.command.executable,
         args: evidence.command.args,
-        kind: evidence.verdictKind,
+        kind: evidence.verdictKind ?? evidence.verdict?.kind,
       });
-      if (recognised) {
-        if (evidence.truncated) {
+      if (recognised || reportText !== undefined || evidence.verdict) {
+        if (evidence.truncated && reportText === undefined) {
           errors.push({
             code: "evidence.verdict-truncated",
             message: `${evidenceId} structured verdict log was truncated before it could be re-derived`,
@@ -137,12 +162,13 @@ export function validateCompletion(
           args: evidence.command.args,
           exitCode: evidence.exitCode,
           output: log.toString("utf8"),
-          kind: recognised,
+          kind: recognised ?? evidence.verdict?.kind,
+          reportText,
         });
         if (!derived) {
           errors.push({
             code: "evidence.verdict-missing",
-            message: `${evidenceId} recognised ${recognised} command has no re-derived verdict`,
+            message: `${evidenceId} recognised ${recognised ?? "structured"} command has no re-derived verdict`,
           });
         } else if (!derived.ok) {
           errors.push({
@@ -153,7 +179,7 @@ export function validateCompletion(
         if (evidence.verdict && derived && !verdictsEqual(evidence.verdict, derived)) {
           errors.push({
             code: "evidence.verdict-mismatch",
-            message: `${evidenceId} stored verdict does not match the hashed log`,
+            message: `${evidenceId} stored verdict does not match the hashed ${reportText === undefined ? "log" : "report"}`,
           });
         }
       }
@@ -178,27 +204,34 @@ export function validateCompletion(
 
   const workspaceRoot = options.workspaceRoot ?? tryWorkspaceRoot(runPath);
   const tripwires = workspaceRoot
-    ? tryScanTripwires(workspaceRoot)
+    ? tryScanTripwires(workspaceRoot, { baselineRef: run.baselineRef })
     : [{ file: runPath, reason: "scan-error", match: "workspace root could not be resolved" }];
   const risk = effectiveRisk(run.risk, tripwires);
 
   if (risk === "high") {
+    const githubApproved = (options.githubReview ?? githubReviewFromEnv(workspaceRoot))?.ok === true;
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
-    if (!approval) {
+    const requireSigned = signedApprovalRequired(options.requireSignedApproval === true);
+    if (!approval && !githubApproved) {
       errors.push({
         code: "approval.required",
         message: "high-risk completion requires a human approval",
       });
-    } else if (approval.gate !== "complete" || approval.workspaceFingerprint !== options.workspaceFingerprint) {
+    } else if (approval && (approval.gate !== "complete" || approval.workspaceFingerprint !== options.workspaceFingerprint)) {
       errors.push({
         code: "approval.stale",
         message: `${approval.approvalId} approval belongs to a different workspace fingerprint or gate`,
       });
-    } else if (approval.decision !== "approved") {
+    } else if (approval && approval.decision !== "approved" && !githubApproved) {
       errors.push({
         code: "approval.rejected",
         message: `${approval.approvalId} approval was rejected`,
+      });
+    } else if (approval && requireSigned && !verifyApprovalSignature(runPath, approval) && !githubApproved) {
+      errors.push({
+        code: approval.signature ? "approval.invalid-signature" : "approval.unsigned",
+        message: `${approval.approvalId} high-risk approval is unsigned or does not match the authorised public key`,
       });
     }
     errors.push(...validateCanary(runPath, options.workspaceFingerprint).errors);
@@ -223,6 +256,13 @@ function readEvidenceLog(runPath: string, logPath: string): Buffer {
     throw new UnsafeRunArtifactPathError();
   }
   return readRegularFileBelow(join(runPath, "logs"), logPath.slice("logs/".length));
+}
+
+function readEvidenceReport(runPath: string, reportPath: string): Buffer {
+  if (!reportPath.startsWith("reports/")) {
+    throw new UnsafeRunArtifactPathError();
+  }
+  return readRegularFileBelow(join(runPath, "reports"), reportPath.slice("reports/".length));
 }
 
 function readRegularFileBelow(root: string, filePath: string, encoding: BufferEncoding): string;
@@ -306,7 +346,9 @@ function isEvidenceRecord(value: unknown): value is EvidenceRecord {
     typeof evidence.summary === "string" &&
     typeof evidence.truncated === "boolean" &&
     (evidence.verdictKind === undefined || isVerdictKind(evidence.verdictKind)) &&
-    (evidence.verdict === undefined || isStructuredVerdict(evidence.verdict))
+    (evidence.verdict === undefined || isStructuredVerdict(evidence.verdict)) &&
+    (evidence.reportPath === undefined || typeof evidence.reportPath === "string") &&
+    (evidence.reportSha256 === undefined || typeof evidence.reportSha256 === "string")
   );
 }
 
@@ -339,6 +381,23 @@ function isStructuredVerdict(value: unknown): value is StructuredVerdict {
 
 function tryWorkspaceRoot(runPath: string): string | undefined {
   return tryFindWorkspaceRoot(runPath);
+}
+
+function githubReviewFromEnv(workspaceRoot: string | undefined): GithubReviewBinding | undefined {
+  const injected = process.env.EH_GITHUB_REVIEWS_JSON?.trim();
+  if (!injected || !workspaceRoot) {
+    return undefined;
+  }
+  const parsed: unknown = JSON.parse(injected);
+  if (!Array.isArray(parsed)) {
+    return { ok: false, reason: "EH_GITHUB_REVIEWS_JSON must be a JSON array" };
+  }
+  const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: workspaceRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  return verifyGithubApprovingReview(parsed as GithubReview[], headSha);
 }
 
 class UnsafeRunArtifactPathError extends Error {}

@@ -51,6 +51,9 @@ export async function captureEvidence(
   const logSha256 = createHash("sha256").update(commandResult.log).digest("hex");
   const output = commandResult.rawOutput;
   const verdictKind = recognisedVerdictKind({ executable, args, kind: options.verdictKind });
+  const reportBytes = options.verdictReport === undefined ? undefined : Buffer.from(options.verdictReport);
+  const reportPath = reportBytes ? `reports/${evidenceId}.json` : undefined;
+  const reportSha256 = reportBytes ? createHash("sha256").update(reportBytes).digest("hex") : undefined;
   const verdict = parseStructuredVerdict({
     executable,
     args,
@@ -74,11 +77,16 @@ export async function captureEvidence(
     truncated: commandResult.truncated,
     ...(verdictKind ? { verdictKind } : {}),
     ...(verdict ? { verdict } : {}),
+    ...(reportPath && reportSha256 ? { reportPath, reportSha256 } : {}),
   };
 
   mkdirSync(join(options.runPath, "logs"), { recursive: true });
   mkdirSync(join(options.runPath, "evidence"), { recursive: true });
   writeFileSync(join(options.runPath, logPath), commandResult.log);
+  if (reportBytes && reportPath) {
+    mkdirSync(join(options.runPath, "reports"), { recursive: true });
+    writeFileSync(join(options.runPath, reportPath), reportBytes);
+  }
   writeFileSync(
     join(options.runPath, "evidence", `${evidenceId}.json`),
     `${JSON.stringify(evidence, null, 2)}\n`,
@@ -130,9 +138,11 @@ async function runCommand(
   const stdout = Buffer.concat(stdoutChunks);
   const stderr = Buffer.concat(stderrChunks);
   const rawOutput = `${stdout.toString("utf8")}${stderr.toString("utf8")}`;
+  const stdoutNeedsNewline = stdout.length > 0 && stdout[stdout.length - 1] !== 0x0a;
   let log = Buffer.concat([
     Buffer.from("[stdout]\n"),
     stdout,
+    ...(stdoutNeedsNewline ? [Buffer.from("\n")] : []),
     Buffer.from("[stderr]\n"),
     stderr,
   ]);

@@ -24,7 +24,7 @@ Moon workspace files wrap the existing Bun scripts. Bun remains the runtime and 
 - Standard-risk runs that trip a wire inherit high-risk approval and canary requirements.
 - Existing evidence without `verdict` remains valid when the command is not a recognised structured tool.
 - Recognised structured tools fail closed when their report cannot be parsed or shows failures.
-- Local records remain traceability, not signatures.
+- Local records remain traceability unless ADR 052 signing or GitHub review binding is configured.
 
 ## options considered
 
