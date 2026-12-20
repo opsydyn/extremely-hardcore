@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function computeWorkspaceFingerprint(startPath: string): string {
@@ -22,7 +22,19 @@ export function computeWorkspaceFingerprint(startPath: string): string {
 
   const hash = createHash("sha256").update(head).update("\0").update(diff);
   for (const path of untracked) {
-    hash.update("\0").update(path).update("\0").update(readFileSync(join(root, path)));
+    const absolute = join(root, path);
+    const stat = lstatSync(absolute);
+    hash.update("\0").update(path).update("\0");
+    if (stat.isFile()) {
+      hash.update(readFileSync(absolute));
+    } else {
+      hash.update(stat.isDirectory() ? "directory" : "non-file");
+    }
+  }
+
+  const excludePath = join(root, ".git", "info", "exclude");
+  if (existsSync(excludePath) && lstatSync(excludePath).isFile()) {
+    hash.update("\0exclude\0").update(readFileSync(excludePath));
   }
 
   return hash.digest("hex");
@@ -40,10 +52,22 @@ export function tryFindWorkspaceRoot(startPath: string): string | undefined {
   }
 }
 
+const GIT_MAX_BUFFER = 32 * 1024 * 1024;
+
 function gitText(cwd: string, args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function gitBuffer(cwd: string, args: string[]): Buffer {
-  return execFileSync("git", args, { cwd, encoding: "buffer", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "buffer",
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }

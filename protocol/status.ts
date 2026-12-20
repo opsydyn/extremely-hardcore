@@ -25,7 +25,10 @@ export type RunStatusOptions = {
 export function readRunStatus(runPath: string, options: RunStatusOptions): RunStatus {
   const run = readRun(runPath);
   const state = deriveCurrentState(run.initialState, readTransitions(runPath));
-  const validation = validateCompletion(runPath, options);
+  const validation = validateCompletion(runPath, {
+    ...options,
+    workspaceRoot: tryRoot(runPath),
+  });
   const approvals = readApprovals(runPath);
   const currentApproval = approvals.at(-1);
   const covered = run.acceptanceCriteria.filter((criterion) => criterion.evidenceIds.length > 0).length;

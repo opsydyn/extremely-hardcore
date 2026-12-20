@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateCompletion } from "../../protocol/validate-run";
+import { createGitWorkspace } from "./support";
 
 const roots: string[] = [];
 
@@ -14,8 +14,9 @@ afterEach(() => {
 });
 
 function createRun(overrides: Record<string, unknown> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), "extremely-hardcore-run-"));
-  roots.push(root);
+  const workspace = createGitWorkspace("extremely-hardcore-run-");
+  roots.push(workspace);
+  const root = join(workspace, "run");
   mkdirSync(join(root, "evidence"), { recursive: true });
   mkdirSync(join(root, "logs"), { recursive: true });
   writeFileSync(join(root, "transitions.jsonl"), "");

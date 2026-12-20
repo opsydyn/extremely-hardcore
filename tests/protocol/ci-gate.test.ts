@@ -47,13 +47,22 @@ test("eh ci discovers the only run and fails before completion", async () => {
     criterionId: "checks-pass",
     command: ["bun", "-e", "process.exit(0)"],
   });
-  const outputDir = join(root, "ci-output");
   const result = runCli(root, ["ci"]);
 
   expect(result.exitCode).toBe(1);
-  expect(readFileSync(join(runPath, "ci", "attestation.json"), "utf8")).toContain("\"valid\": false");
-  expect(result.stdout.toString()).toContain("state: implemented");
-  void outputDir;
+  expect(readFileSync(join(root, ".extremely-hardcore", "ci", "attestation.json"), "utf8")).toContain("\"valid\": false");
+  expect(result.stdout?.toString() ?? "").toContain("state: implemented");
+  const bundle = JSON.parse(readFileSync(join(root, ".extremely-hardcore", "ci", "bundle.json"), "utf8")) as {
+    schemaVersion: number;
+    declaredRisk: string;
+    effectiveRisk: string;
+    tripwires: unknown[];
+  };
+  expect(bundle.schemaVersion).toBe(1);
+  expect(bundle.declaredRisk).toBe("standard");
+  expect(bundle.effectiveRisk).toBe("standard");
+  expect(Array.isArray(bundle.tripwires)).toBe(true);
+  expect(JSON.parse(readFileSync(join(runPath, "bundle.json"), "utf8"))).toEqual(bundle);
 });
 
 test("eh ci stores structured verdicts in the evidence bundle", async () => {
@@ -62,6 +71,8 @@ test("eh ci stores structured verdicts in the evidence bundle", async () => {
     "evidence",
     runPath,
     "checks-pass",
+    "--verdict",
+    "mutation",
     "--",
     "bun",
     "-e",
@@ -73,15 +84,36 @@ test("eh ci stores structured verdicts in the evidence bundle", async () => {
     acceptanceCriteria: { evidenceIds: string[] }[];
   };
   const evidenceId = run.acceptanceCriteria[0]?.evidenceIds[0];
+  if (!evidenceId) {
+    throw new Error("missing evidence id");
+  }
   const evidence = JSON.parse(readFileSync(join(runPath, "evidence", `${evidenceId}.json`), "utf8")) as {
     verdict?: { kind: string; killed: number; survived: number; ok: boolean };
   };
+  if (!evidence.verdict) {
+    throw new Error("missing verdict");
+  }
   expect(evidence.verdict).toMatchObject({ kind: "mutation", killed: 2, survived: 0, ok: true });
+
+  const ci = runCli(root, ["ci", runPath]);
+  expect(ci.exitCode).toBe(1);
+  const bundle = JSON.parse(readFileSync(join(runPath, "bundle.json"), "utf8")) as {
+    verdicts: Array<{ evidenceId: string; verdict: { kind: string; ok: boolean } }>;
+  };
+  expect(bundle.verdicts).toEqual([
+    { evidenceId, verdict: evidence.verdict },
+  ]);
 });
 
 test("eh canary records a negative control through the CLI", async () => {
   const { root, runPath } = createRun();
   writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+  const command = [
+    "bun",
+    "-e",
+    "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+  ];
+  expect(runCli(root, ["evidence", runPath, "checks-pass", "--", ...command]).exitCode).toBe(0);
   const result = runCli(root, [
     "canary",
     runPath,
@@ -92,11 +124,9 @@ test("eh canary records a negative control through the CLI", async () => {
     "--replace",
     "false",
     "--",
-    "bun",
-    "-e",
-    "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('false') ? 1 : 0)",
+    ...command,
   ]);
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toContain("canary recorded");
+  expect(result.stdout?.toString() ?? "").toContain("canary recorded");
 });

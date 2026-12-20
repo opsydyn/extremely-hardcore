@@ -75,10 +75,10 @@ describe("eh CLI", () => {
     const result = runCli(root, ["validate", runPath]);
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
+    expect(result.stderr?.toString() ?? "").toContain(
       `evidence.log-missing: ${evidenceId} log is missing at ${evidence.logPath}`,
     );
-    expect(result.stderr.toString()).not.toContain("error:");
+    expect(result.stderr?.toString() ?? "").not.toContain("error:");
   });
 
   test("does not append a transition when a referenced evidence log is missing", () => {
@@ -107,7 +107,7 @@ describe("eh CLI", () => {
     const result = runCli(root, ["transition", runPath, "complete"]);
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
+    expect(result.stderr?.toString() ?? "").toContain(
       `evidence.log-missing: ${evidenceId} log is missing at ${evidence.logPath}`,
     );
     expect(readFileSync(join(runPath, "run.json"))).toEqual(runBefore);
@@ -129,10 +129,10 @@ describe("eh CLI", () => {
     const result = runCli(root, ["validate", runPath]);
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
+    expect(result.stderr?.toString() ?? "").toContain(
       "evidence.missing: missing-evidence evidence record is missing",
     );
-    expect(result.stderr.toString()).not.toContain("error:");
+    expect(result.stderr?.toString() ?? "").not.toContain("error:");
   });
 
   test("does not append a transition when a referenced evidence record is missing", () => {
@@ -152,7 +152,7 @@ describe("eh CLI", () => {
     const result = runCli(root, ["transition", runPath, "complete"]);
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
+    expect(result.stderr?.toString() ?? "").toContain(
       "evidence.missing: missing-evidence evidence record is missing",
     );
     expect(readFileSync(join(runPath, "run.json"))).toEqual(runBefore);
@@ -167,7 +167,7 @@ describe("eh CLI", () => {
     const result = runCli(root, ["transition", runPath, "complete"]);
 
     expect(result.exitCode).toBe(1);
-    const error = result.stderr.toString();
+    const error = result.stderr?.toString() ?? "";
     expect(error).toContain("criterion.uncovered: criterion-a has no evidence");
     expect(error).toContain("criterion.uncovered: criterion-b has no evidence");
     expect(readFileSync(join(runPath, "run.json"))).toEqual(runBefore);
@@ -190,7 +190,7 @@ describe("eh CLI", () => {
       .toBe(0);
     const stale = runCli(root, ["transition", runPath, "complete"]);
     expect(stale.exitCode).toBe(1);
-    expect(stale.stderr.toString()).toContain(
+    expect(stale.stderr?.toString() ?? "").toContain(
       `evidence.stale: ${staleEvidenceId} belongs to a different workspace fingerprint`,
     );
 
@@ -198,7 +198,7 @@ describe("eh CLI", () => {
       .toBe(0);
     const completed = runCli(root, ["transition", runPath, "complete"]);
     expect(completed.exitCode).toBe(0);
-    expect(completed.stdout.toString()).toContain("implemented -> complete");
+    expect(completed.stdout?.toString() ?? "").toContain("implemented -> complete");
 
     const events = readFileSync(join(runPath, "transitions.jsonl"), "utf8")
       .trim()

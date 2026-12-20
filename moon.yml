@@ -10,6 +10,10 @@ tasks:
     command: "bun run test"
   typecheck:
     command: "bunx tsc --noEmit"
+  eh-ci:
+    command: "bun run eh:ci"
+  eh-stop-hook:
+    command: "bun run eh:stop-hook"
   check:
     deps:
       - validate

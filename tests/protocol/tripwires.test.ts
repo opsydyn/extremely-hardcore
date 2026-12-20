@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scanTripwires } from "../../protocol/tripwires";
@@ -56,7 +57,6 @@ describe("scanTripwires", () => {
     writeFileSync(join(root, "protocol", "validate-run.ts"), "export const gate = true;\n");
     writeFileSync(join(root, ".github", "workflows", "pr-check.yml"), "name: checks\n");
 
-    const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
     execFileSync("git", ["add", "tracked.txt", "protocol/validate-run.ts", ".github/workflows/pr-check.yml"], {
       cwd: root,
     });

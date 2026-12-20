@@ -120,6 +120,7 @@ describe("parseStructuredVerdict", () => {
       executable: "bun",
       args: ["scripts/check-guards.ts"],
       exitCode: 0,
+      kind: "mutation",
       output: JSON.stringify({
         total: 3,
         killed: 3,
@@ -145,6 +146,14 @@ describe("parseStructuredVerdict", () => {
         args: ["test"],
         exitCode: 0,
         output: "2 pass\n",
+      }),
+    ).toBeUndefined();
+    expect(
+      parseStructuredVerdict({
+        executable: "bun",
+        args: ["test"],
+        exitCode: 0,
+        output: JSON.stringify({ total: 2, killed: 2, survived: 0 }),
       }),
     ).toBeUndefined();
   });

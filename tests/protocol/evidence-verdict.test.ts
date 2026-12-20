@@ -40,6 +40,7 @@ test("rejects completion when a structured mutation verdict has survivors", asyn
       "-e",
       "console.log(JSON.stringify({ total: 2, killed: 1, survived: 1, results: [] }))",
     ],
+    verdictKind: "mutation",
   });
 
   expect(evidence.exitCode).toBe(0);

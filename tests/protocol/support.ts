@@ -17,16 +17,18 @@ export function createGitWorkspace(prefix: string): string {
   return root;
 }
 
+export const CANARY_CHECK_COMMAND = [
+  "bun",
+  "-e",
+  "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('protected work') ? 0 : 1)",
+];
+
 export async function recordPassingCanary(runPath: string): Promise<void> {
   await recordCanary({
     runPath,
     file: "tracked.txt",
     find: "protected work",
     replace: "broken work",
-    command: [
-      "bun",
-      "-e",
-      "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('broken work') ? 1 : 0)",
-    ],
+    command: CANARY_CHECK_COMMAND,
   });
 }

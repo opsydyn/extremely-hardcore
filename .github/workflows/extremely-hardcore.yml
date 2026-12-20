@@ -8,19 +8,31 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   validate-run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
       - run: bun install --frozen-lockfile
-      - run: bun run eh ci "${{ inputs.run_path }}" eh-artifacts
-      - run: bun run eh stop-hook "${{ inputs.run_path }}"
+      - name: eh ci
+        env:
+          EH_RUN_PATH: ${{ inputs.run_path }}
+        run: bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
+      - name: eh stop-hook
+        env:
+          EH_RUN_PATH: ${{ inputs.run_path }}
+        run: bun run eh stop-hook "$EH_RUN_PATH"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: extremely-hardcore-attestation
-          path: eh-artifacts
+          path: ${{ runner.temp }}/eh-artifacts

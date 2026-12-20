@@ -6,7 +6,8 @@ import { performance } from "node:perf_hooks";
 import { readRun } from "./validate-run";
 import { parseStructuredVerdict } from "./verdicts";
 import { computeWorkspaceFingerprint, findWorkspaceRoot } from "./workspace-fingerprint";
-import type { EvidenceRecord } from "./types";
+import type { EvidenceRecord, VerdictKind } from "./types";
+import { recognisedVerdictKind } from "./verdicts";
 
 export const DEFAULT_MAX_LOG_BYTES = 64 * 1024;
 export const TRUNCATION_MARKER = Buffer.from("\n[output truncated]\n");
@@ -16,6 +17,8 @@ export type CaptureEvidenceOptions = {
   criterionId: string;
   command: string[];
   maxLogBytes?: number;
+  verdictKind?: VerdictKind;
+  verdictReport?: string;
 };
 
 export async function captureEvidence(
@@ -46,12 +49,15 @@ export async function captureEvidence(
   const evidenceId = randomUUID();
   const logPath = `logs/${evidenceId}.log`;
   const logSha256 = createHash("sha256").update(commandResult.log).digest("hex");
-  const output = commandResult.log.toString("utf8");
+  const output = commandResult.rawOutput;
+  const verdictKind = recognisedVerdictKind({ executable, args, kind: options.verdictKind });
   const verdict = parseStructuredVerdict({
     executable,
     args,
     exitCode: commandResult.exitCode,
     output,
+    kind: verdictKind,
+    reportText: options.verdictReport,
   });
   const evidence: EvidenceRecord = {
     schemaVersion: 1,
@@ -66,6 +72,7 @@ export async function captureEvidence(
     logSha256,
     summary: output.trim().slice(0, 500),
     truncated: commandResult.truncated,
+    ...(verdictKind ? { verdictKind } : {}),
     ...(verdict ? { verdict } : {}),
   };
 
@@ -88,43 +95,25 @@ async function runCommand(
   args: string[],
   cwd: string,
   maxLogBytes: number,
-): Promise<{ exitCode: number; log: Buffer; truncated: boolean }> {
+): Promise<{ exitCode: number; log: Buffer; rawOutput: string; truncated: boolean }> {
   if (maxLogBytes <= TRUNCATION_MARKER.length) {
     throw new Error("maxLogBytes must leave room for the truncation marker");
   }
 
-  const chunks: Buffer[] = [];
-  let capturedBytes = 0;
-  let truncated = false;
-  const append = (source: "stdout" | "stderr", value: Buffer | string): void => {
-    const chunk = Buffer.concat([Buffer.from(`[${source}]\n`), Buffer.from(value)]);
-    const remaining = maxLogBytes - capturedBytes;
-    if (remaining <= 0) {
-      truncated = true;
-      return;
-    }
-    if (chunk.length > remaining) {
-      chunks.push(chunk.subarray(0, remaining));
-      capturedBytes += remaining;
-      truncated = true;
-      return;
-    }
-    chunks.push(chunk);
-    capturedBytes += chunk.length;
-  };
-
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
   const child = spawn(executable, args, {
     cwd,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout.on("data", (chunk: Buffer) => append("stdout", chunk));
-  child.stderr.on("data", (chunk: Buffer) => append("stderr", chunk));
+  child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
   const exitCode = await new Promise<number>((resolve) => {
     let settled = false;
     child.on("error", (error) => {
-      append("stderr", error.message);
+      stderrChunks.push(Buffer.from(error.message));
       if (!settled) {
         settled = true;
         resolve(127);
@@ -138,14 +127,24 @@ async function runCommand(
     });
   });
 
-  let log = Buffer.concat(chunks);
-  if (truncated) {
+  const stdout = Buffer.concat(stdoutChunks);
+  const stderr = Buffer.concat(stderrChunks);
+  const rawOutput = `${stdout.toString("utf8")}${stderr.toString("utf8")}`;
+  let log = Buffer.concat([
+    Buffer.from("[stdout]\n"),
+    stdout,
+    Buffer.from("[stderr]\n"),
+    stderr,
+  ]);
+  let truncated = false;
+  if (log.length > maxLogBytes) {
+    truncated = true;
     log = Buffer.concat([
       log.subarray(0, maxLogBytes - TRUNCATION_MARKER.length),
       TRUNCATION_MARKER,
     ]);
   }
-  return { exitCode, log, truncated };
+  return { exitCode, log, rawOutput, truncated };
 }
 
 function writeRunAtomically(runPath: string, run: ReturnType<typeof readRun>): void {

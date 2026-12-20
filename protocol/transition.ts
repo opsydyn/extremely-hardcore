@@ -8,6 +8,7 @@ import { readRun, validateCompletion } from "./validate-run";
 
 export type TransitionOptions = {
   workspaceFingerprint: string;
+  workspaceRoot?: string;
   reason?: string;
 };
 
@@ -60,7 +61,10 @@ export function transitionTo(
   }
 
   if (target === "complete") {
-    const validation = validateCompletion(runPath, options);
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: options.workspaceFingerprint,
+      workspaceRoot: options.workspaceRoot,
+    });
     if (!validation.ok) {
       return validation;
     }

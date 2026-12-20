@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { transitionToComplete } from "../../protocol/transition";
+import { createGitWorkspace } from "./support";
 
 const roots: string[] = [];
 
@@ -14,8 +14,9 @@ afterEach(() => {
 });
 
 function createRun(): string {
-  const root = mkdtempSync(join(tmpdir(), "extremely-hardcore-transition-"));
-  roots.push(root);
+  const workspace = createGitWorkspace("extremely-hardcore-transition-");
+  roots.push(workspace);
+  const root = join(workspace, "run");
   mkdirSync(join(root, "evidence"), { recursive: true });
   mkdirSync(join(root, "logs"), { recursive: true });
   writeFileSync(join(root, "transitions.jsonl"), "");
@@ -108,7 +109,7 @@ describe("transitionToComplete", () => {
       .trim()
       .split("\n");
     expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0])).toEqual(result.event);
+    expect(JSON.parse(lines[0] ?? "")).toEqual(result.event);
   });
 
   test("rejects a repeated completion without appending another event", () => {

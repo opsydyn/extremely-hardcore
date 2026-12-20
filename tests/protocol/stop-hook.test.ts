@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
+import { transitionToComplete } from "../../protocol/transition";
+import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
 import { createGitWorkspace } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
@@ -47,8 +49,8 @@ describe("eh stop-hook", () => {
     const result = run(root, CLI_PATH, ["stop-hook", runPath]);
 
     expect(result.exitCode).toBe(2);
-    expect(result.stderr.toString()).toContain("criterion.uncovered");
-    expect(result.stderr.toString()).toMatch(/missing|stale|failing/i);
+    expect(result.stderr?.toString() ?? "").toContain("criterion.uncovered");
+    expect(result.stderr?.toString() ?? "").toMatch(/missing|stale|failing/i);
   });
 
   test("exits 2 when evidence is stale", async () => {
@@ -62,7 +64,7 @@ describe("eh stop-hook", () => {
 
     const result = run(root, HOOK_PATH, [runPath]);
     expect(result.exitCode).toBe(2);
-    expect(result.stderr.toString()).toContain("evidence.stale");
+    expect(result.stderr?.toString() ?? "").toContain("evidence.stale");
   });
 
   test("exits 0 when fingerprint-bound verification is satisfied", async () => {
@@ -72,9 +74,24 @@ describe("eh stop-hook", () => {
       criterionId: "checks-pass",
       command: ["bun", "-e", "process.exit(0)"],
     });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(true);
 
     const result = run(root, CLI_PATH, ["stop-hook", runPath]);
     expect(result.exitCode).toBe(0);
-    expect(result.stderr.toString()).toBe("");
+    expect(result.stderr?.toString() ?? "").toBe("");
+  });
+
+  test("exits 2 when the run is still implemented", async () => {
+    const { root, runPath } = createRun();
+    await captureEvidence({
+      runPath,
+      criterionId: "checks-pass",
+      command: ["bun", "-e", "process.exit(0)"],
+    });
+
+    const result = run(root, HOOK_PATH, [runPath]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr?.toString() ?? "").toContain("run.state: expected complete, found implemented");
   });
 });

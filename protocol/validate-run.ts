@@ -6,7 +6,8 @@ import { validateCanary } from "./canary";
 import { effectiveRisk } from "./gate";
 import { classifyRisk } from "./risk";
 import { tryScanTripwires } from "./tripwires";
-import type { EvidenceRecord, RunDefinition, StructuredVerdict, ValidationError, ValidationResult } from "./types";
+import type { EvidenceRecord, RunDefinition, StructuredVerdict, ValidationError, ValidationResult, VerdictKind } from "./types";
+import { parseStructuredVerdict, recognisedVerdictKind, verdictsEqual } from "./verdicts";
 import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 
 export type CompletionValidationOptions = {
@@ -19,12 +20,21 @@ export function validateCompletion(
   options: CompletionValidationOptions,
 ): ValidationResult {
   const run = readRun(runPath);
-  const errors: ValidationError[] = run.acceptanceCriteria
-    .filter((criterion) => criterion.evidenceIds.length === 0)
-    .map((criterion) => ({
-      code: "criterion.uncovered",
-      message: `${criterion.id} has no evidence`,
-    }));
+  const errors: ValidationError[] = [];
+  if (run.acceptanceCriteria.length === 0) {
+    errors.push({
+      code: "criterion.empty",
+      message: "completion requires at least one acceptance criterion",
+    });
+  }
+  errors.push(
+    ...run.acceptanceCriteria
+      .filter((criterion) => criterion.evidenceIds.length === 0)
+      .map((criterion) => ({
+        code: "criterion.uncovered",
+        message: `${criterion.id} has no evidence`,
+      })),
+  );
 
   for (const criterion of run.acceptanceCriteria) {
     for (const evidenceId of criterion.evidenceIds) {
@@ -65,16 +75,12 @@ export function validateCompletion(
           message: `${evidenceId} exited with status ${evidence.exitCode}`,
         });
       }
-      if (evidence.verdict && !isStructuredVerdict(evidence.verdict)) {
+      if (evidence.verdict !== undefined && !isStructuredVerdict(evidence.verdict)) {
         errors.push({
-          code: "evidence.verdict-invalid",
-          message: `${evidenceId} structured verdict is malformed`,
+          code: "evidence.invalid",
+          message: `${evidenceId} evidence record is malformed`,
         });
-      } else if (evidence.verdict && !evidence.verdict.ok) {
-        errors.push({
-          code: "evidence.verdict-failed",
-          message: `${evidenceId} structured ${evidence.verdict.kind} verdict failed`,
-        });
+        continue;
       }
       if (evidence.workspaceFingerprint !== options.workspaceFingerprint) {
         errors.push({
@@ -112,6 +118,44 @@ export function validateCompletion(
           code: "evidence.log-digest-mismatch",
           message: `${evidenceId} log digest does not match ${evidence.logPath}`,
         });
+        continue;
+      }
+      const recognised = recognisedVerdictKind({
+        executable: evidence.command.executable,
+        args: evidence.command.args,
+        kind: evidence.verdictKind,
+      });
+      if (recognised) {
+        if (evidence.truncated) {
+          errors.push({
+            code: "evidence.verdict-truncated",
+            message: `${evidenceId} structured verdict log was truncated before it could be re-derived`,
+          });
+        }
+        const derived = parseStructuredVerdict({
+          executable: evidence.command.executable,
+          args: evidence.command.args,
+          exitCode: evidence.exitCode,
+          output: log.toString("utf8"),
+          kind: recognised,
+        });
+        if (!derived) {
+          errors.push({
+            code: "evidence.verdict-missing",
+            message: `${evidenceId} recognised ${recognised} command has no re-derived verdict`,
+          });
+        } else if (!derived.ok) {
+          errors.push({
+            code: "evidence.verdict-failed",
+            message: `${evidenceId} structured ${derived.kind} verdict failed`,
+          });
+        }
+        if (evidence.verdict && derived && !verdictsEqual(evidence.verdict, derived)) {
+          errors.push({
+            code: "evidence.verdict-mismatch",
+            message: `${evidenceId} stored verdict does not match the hashed log`,
+          });
+        }
       }
     }
   }
@@ -133,7 +177,9 @@ export function validateCompletion(
   }
 
   const workspaceRoot = options.workspaceRoot ?? tryWorkspaceRoot(runPath);
-  const tripwires = workspaceRoot ? tryScanTripwires(workspaceRoot) : [];
+  const tripwires = workspaceRoot
+    ? tryScanTripwires(workspaceRoot)
+    : [{ file: runPath, reason: "scan-error", match: "workspace root could not be resolved" }];
   const risk = effectiveRisk(run.risk, tripwires);
 
   if (risk === "high") {
@@ -259,21 +305,35 @@ function isEvidenceRecord(value: unknown): value is EvidenceRecord {
     typeof evidence.logSha256 === "string" &&
     typeof evidence.summary === "string" &&
     typeof evidence.truncated === "boolean" &&
+    (evidence.verdictKind === undefined || isVerdictKind(evidence.verdictKind)) &&
     (evidence.verdict === undefined || isStructuredVerdict(evidence.verdict))
   );
 }
 
+function isVerdictKind(value: unknown): value is VerdictKind {
+  return value === "ratstack" || value === "spock" || value === "moon" || value === "mutation";
+}
+
 function isStructuredVerdict(value: unknown): value is StructuredVerdict {
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
   const verdict = value as Partial<StructuredVerdict>;
+  const countFields = [
+    verdict.passed,
+    verdict.failed,
+    verdict.total,
+    verdict.proved,
+    verdict.unknown,
+    verdict.obligations,
+    verdict.killed,
+    verdict.survived,
+  ];
   return (
-    (verdict.kind === "ratstack" ||
-      verdict.kind === "spock" ||
-      verdict.kind === "moon" ||
-      verdict.kind === "mutation") &&
-    typeof verdict.ok === "boolean"
+    isVerdictKind(verdict.kind) &&
+    typeof verdict.ok === "boolean" &&
+    countFields.every((field) => field === undefined || (typeof field === "number" && Number.isFinite(field))) &&
+    (verdict.detail === undefined || typeof verdict.detail === "string")
   );
 }
 

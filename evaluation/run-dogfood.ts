@@ -157,16 +157,18 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
       workspaceFingerprint: computeWorkspaceFingerprint(root),
       reason: "controlled approval path",
     });
+    const canaryCommand = [
+      "bun",
+      "-e",
+      "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('baseline') ? 0 : 1)",
+    ];
+    await captureEvidence({ runPath, criterionId: "checks-pass", command: canaryCommand });
     await recordCanary({
       runPath,
       file: "tracked.txt",
       find: "baseline",
       replace: "mutated",
-      command: [
-        "bun",
-        "-e",
-        "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('mutated') ? 1 : 0)",
-      ],
+      command: canaryCommand,
     });
     frictionEvents += 3;
   }

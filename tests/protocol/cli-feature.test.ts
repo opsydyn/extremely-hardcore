@@ -5,7 +5,7 @@ import { captureEvidence } from "../../protocol/evidence";
 import { recordApproval } from "../../protocol/approvals";
 import { transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace, recordPassingCanary } from "./support";
+import { CANARY_CHECK_COMMAND, createGitWorkspace, recordPassingCanary } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 
@@ -40,7 +40,7 @@ test("prints durable status as JSON for a fresh agent", () => {
   const result = runCli(root, ["status", runPath]);
 
   expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout.toString()).nextAction).toBe("capture evidence for every uncovered criterion");
+  expect(JSON.parse(result.stdout?.toString() ?? "").nextAction).toBe("capture evidence for every uncovered criterion");
 });
 
 test("ci writes summary and attestation and fails before completion", async () => {
@@ -63,7 +63,7 @@ test("approval and ci complete a high-risk run", async () => {
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const fingerprint = computeWorkspaceFingerprint(root);
   recordApproval(runPath, {

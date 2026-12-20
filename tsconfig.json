@@ -11,5 +11,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node", "bun-types"]
   },
-  "include": ["scripts/**/*.ts", "protocol/**/*.ts"]
+  "include": ["scripts/**/*.ts", "protocol/**/*.ts", "tests/**/*.ts", "evaluation/**/*.ts"]
 }

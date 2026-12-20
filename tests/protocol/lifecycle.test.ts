@@ -6,7 +6,7 @@ import { recordApproval } from "../../protocol/approvals";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import type { RunDefinition } from "../../protocol/types";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace, recordPassingCanary } from "./support";
+import { CANARY_CHECK_COMMAND, createGitWorkspace, recordPassingCanary } from "./support";
 
 function createRun(risk: RunDefinition["risk"]): { root: string; runPath: string } {
   const root = createGitWorkspace("extremely-hardcore lifecycle ");
@@ -60,7 +60,7 @@ test("requires a fresh approval before a high-risk run can complete", async () =
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const fingerprint = computeWorkspaceFingerprint(root);
 
@@ -85,7 +85,7 @@ test("invalidates a high-risk approval after a tracked workspace change", async 
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const before = computeWorkspaceFingerprint(root);
   recordApproval(runPath, {

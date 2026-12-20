@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
@@ -24,5 +25,13 @@ jobs:
       - run: bun run validate
       - run: bun run test
       - run: bun run --no-install tsc --noEmit
-      - name: eh verification gate tests
-        run: bun test ./tests/protocol/verdicts.test.ts ./tests/protocol/tripwires.test.ts ./tests/protocol/canary.test.ts ./tests/protocol/ci-gate.test.ts ./tests/protocol/stop-hook.test.ts ./tests/protocol/evidence-verdict.test.ts
+      - name: eh tripwire gate
+        run: bun run eh tripwires
+      - name: eh ci
+        env:
+          EH_RUN_PATH: ${{ vars.EH_RUN_PATH }}
+        run: |
+          if [ -n "$EH_RUN_PATH" ]; then
+            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
+            bun run eh stop-hook "$EH_RUN_PATH"
+          fi

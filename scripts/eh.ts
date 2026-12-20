@@ -16,7 +16,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const USAGE = `usage:
-  eh evidence <run-path> <criterion-id> -- <command> [args...]
+  eh evidence <run-path> <criterion-id> [--verdict ratstack|spock|moon|mutation] [--report <path>] -- <command> [args...]
   eh validate <run-path>
   eh status <run-path>
   eh approve <run-path> --approver <name> --decision approved|rejected --reason <text>
@@ -77,7 +77,7 @@ export async function main(args: string[]): Promise<number> {
 
 async function evidenceCommand(args: string[]): Promise<number> {
   const separator = args.indexOf("--");
-  if (separator !== 2 || args.length < 4) {
+  if (separator < 2 || args.length < separator + 2) {
     throw new UsageError(USAGE);
   }
 
@@ -85,11 +85,21 @@ async function evidenceCommand(args: string[]): Promise<number> {
   if (!runPath || !criterionId) {
     throw new UsageError(USAGE);
   }
+  const flags = parseFlags(args.slice(2, separator), ["--verdict", "--report"]);
+  const verdictKind = flags.get("--verdict");
+  if (verdictKind && verdictKind !== "ratstack" && verdictKind !== "spock" && verdictKind !== "moon" && verdictKind !== "mutation") {
+    throw new UsageError(USAGE);
+  }
+  const reportPath = flags.get("--report");
 
   const evidence = await captureEvidence({
     runPath,
     criterionId,
     command: args.slice(separator + 1),
+    ...(verdictKind === "ratstack" || verdictKind === "spock" || verdictKind === "moon" || verdictKind === "mutation"
+      ? { verdictKind }
+      : {}),
+    ...(reportPath ? { verdictReport: await Bun.file(reportPath).text() } : {}),
   });
   const verdict = evidence.verdict ? ` verdict=${evidence.verdict.kind}:${evidence.verdict.ok ? "pass" : "fail"}` : "";
   console.log(
@@ -133,10 +143,12 @@ function transitionCommand(args: string[]): number {
   const result = target === "complete"
     ? transitionToComplete(runPath, {
         workspaceFingerprint,
+        workspaceRoot,
         ...(reason ? { reason } : {}),
       })
     : transitionTo(runPath, target, {
         workspaceFingerprint,
+        workspaceRoot,
         reason,
       });
   if (!result.ok || !result.event) {
@@ -204,6 +216,7 @@ function attestCommand(args: string[]): number {
   }
   const attestation = createAttestation(runPath, {
     workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceRoot: findWorkspaceRoot(runPath),
   });
   if (outputPath) {
     mkdirSync(dirname(resolve(outputPath)), { recursive: true });
@@ -222,19 +235,18 @@ function ciCommand(args: string[]): number {
   const explicitRunPath = args[0] && looksLikeRunPath(args[0]) ? args[0] : undefined;
   const runPath = resolveRunPath(explicitRunPath);
   const outputDirectory = explicitRunPath ? args[1] : args[0];
-  const directory = resolve(outputDirectory ?? join(runPath, "ci"));
-  mkdirSync(directory, { recursive: true });
   const workspaceRoot = findWorkspaceRoot(runPath);
+  const directory = resolve(
+    outputDirectory ?? join(workspaceRoot, ".extremely-hardcore", "ci"),
+  );
+  mkdirSync(directory, { recursive: true });
   const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
-  writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
+  const bundle = writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
   const status = getStatus(runPath);
-  const attestation = createAttestation(runPath, { workspaceFingerprint });
+  const attestation = createAttestation(runPath, { workspaceFingerprint, workspaceRoot });
   writeFileSync(join(directory, "summary.txt"), `${formatSummary(status)}\n`);
   writeFileSync(join(directory, "attestation.json"), `${JSON.stringify(attestation, null, 2)}\n`);
-  writeFileSync(join(directory, "bundle.json"), `${JSON.stringify({
-    workspaceFingerprint,
-    tripwires: scanTripwires(workspaceRoot),
-  }, null, 2)}\n`);
+  writeFileSync(join(directory, "bundle.json"), `${JSON.stringify(bundle, null, 2)}\n`);
   console.log(formatSummary(status));
   console.log(`attestation: ${join(directory, "attestation.json")}`);
   return attestation.valid ? 0 : 1;
@@ -278,14 +290,19 @@ function tripwiresCommand(args: string[]): number {
 }
 
 function stopHookCommand(args: string[]): number {
-  if (args.length > 1) {
-    throw new UsageError(USAGE);
+  try {
+    if (args.length > 1) {
+      throw new UsageError(USAGE);
+    }
+    const result = evaluateStopHook(process.cwd(), args[0]);
+    for (const message of result.messages) {
+      console.error(message);
+    }
+    return result.exitCode;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
   }
-  const result = evaluateStopHook(process.cwd(), args[0]);
-  for (const message of result.messages) {
-    console.error(message);
-  }
-  return result.exitCode;
 }
 
 function resolveRunPath(candidate: string | undefined): string {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordCanary, readCanaries, validateCanary } from "../../protocol/canary";
@@ -7,6 +8,12 @@ import { captureEvidence } from "../../protocol/evidence";
 import { recordApproval } from "../../protocol/approvals";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
 import { createGitWorkspace } from "./support";
+
+const CANARY_COMMAND = [
+  "bun",
+  "-e",
+  "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+];
 
 const roots: string[] = [];
 
@@ -20,7 +27,6 @@ async function createHighRiskRun(): Promise<{ root: string; runPath: string }> {
   const root = createGitWorkspace("extremely-hardcore canary ");
   roots.push(root);
   writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
-  const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   execFileSync("git", ["add", "guard.ts"], { cwd: root });
   execFileSync("git", ["commit", "-qm", "guard"], { cwd: root });
 
@@ -44,7 +50,7 @@ async function createHighRiskRun(): Promise<{ root: string; runPath: string }> {
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_COMMAND,
   });
   return { root, runPath };
 }
@@ -59,7 +65,7 @@ describe("negative-control canary", () => {
       file: "guard.ts",
       find: "true",
       replace: "false",
-      command: ["bun", "-e", "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('false') ? 1 : 0)"],
+      command: CANARY_COMMAND,
     });
 
     expect(canary.checkFailed).toBe(true);
@@ -72,13 +78,15 @@ describe("negative-control canary", () => {
 
   test("rejects a canary when the planted fault did not fail the check", async () => {
     const { runPath } = await createHighRiskRun();
+    const alwaysPass = ["bun", "-e", "process.exit(0)"];
+    await captureEvidence({ runPath, criterionId: "checks-pass", command: alwaysPass });
     await expect(
       recordCanary({
         runPath,
         file: "guard.ts",
         find: "true",
         replace: "false",
-        command: ["bun", "-e", "process.exit(0)"],
+        command: alwaysPass,
       }),
     ).rejects.toThrow(/did not fail/);
   });
@@ -102,7 +110,7 @@ describe("negative-control canary", () => {
       file: "guard.ts",
       find: "true",
       replace: "false",
-      command: ["bun", "-e", "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('false') ? 1 : 0)"],
+      command: CANARY_COMMAND,
     });
 
     const valid = validateCompletion(runPath, {
@@ -119,7 +127,7 @@ describe("negative-control canary", () => {
       file: "guard.ts",
       find: "true",
       replace: "false",
-      command: ["bun", "-e", "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('false') ? 1 : 0)"],
+      command: CANARY_COMMAND,
     });
     writeFileSync(join(root, "tracked.txt"), "changed after canary\n");
 

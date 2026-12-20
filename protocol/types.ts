@@ -89,6 +89,7 @@ export type CanaryRecord = {
     executable: string;
     args: string[];
   };
+  baselineExitCode: number;
   checkExitCode: number;
   checkFailed: boolean;
   reverted: boolean;
@@ -121,6 +122,7 @@ export type EvidenceRecord = {
   logSha256: string;
   summary: string;
   truncated: boolean;
+  verdictKind?: VerdictKind;
   verdict?: StructuredVerdict;
 };
 
