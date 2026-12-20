@@ -2,13 +2,12 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import type { RunDefinition } from "../../protocol/types";
 import { createAttestation } from "../../protocol/attestation";
 import { readRunStatus } from "../../protocol/status";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { CANARY_CHECK_COMMAND, createGitWorkspace, recordPassingCanary } from "./support";
+import { CANARY_CHECK_COMMAND, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 async function createCompletedRun(): Promise<{ root: string; runPath: string }> {
   const root = createGitWorkspace("extremely-hardcore status ");
@@ -143,6 +142,7 @@ test.each([
   { scenario: "standard pending decision", risk: "standard", decision: undefined, error: undefined },
 ] as const)("human-decision status: $scenario", async ({ scenario, risk, decision, error }) => {
   const root = createGitWorkspace("extremely-hardcore decision status ");
+  const approver = risk === "high" ? installTestApprover(root) : undefined;
   const runPath = join(root, ".extremely-hardcore", "runs", "decision");
   const run: RunDefinition = {
     schemaVersion: 1,
@@ -165,17 +165,16 @@ test.each([
     workspaceFingerprint,
     reason: "Human decision pending.",
   }).ok).toBe(true);
-  if (decision) {
-    recordApproval(runPath, {
+  if (risk === "high" && scenario !== "failed evidence") {
+    await recordPassingCanary(runPath);
+  }
+  if (decision && approver) {
+    recordSignedTestApproval(runPath, approver, {
       approver: "fixture reviewer",
       decision,
-      gate: "complete",
       workspaceFingerprint: scenario === "stale approval" ? "previous-workspace" : workspaceFingerprint,
       reason: "Fixture review decision.",
     });
-  }
-  if (risk === "high" && scenario !== "failed evidence") {
-    await recordPassingCanary(runPath);
   }
 
   const status = readRunStatus(runPath, { workspaceFingerprint });

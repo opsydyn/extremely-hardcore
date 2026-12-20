@@ -37,6 +37,13 @@ export function computeWorkspaceFingerprint(startPath: string): string {
     hash.update("\0exclude\0").update(readFileSync(excludePath));
   }
 
+  for (const relativePath of ["approvers.pub", join(".github", "approvers.pub")]) {
+    const absolute = join(root, relativePath);
+    if (existsSync(absolute) && lstatSync(absolute).isFile()) {
+      hash.update("\0approver-key\0").update(relativePath).update("\0").update(readFileSync(absolute));
+    }
+  }
+
   return hash.digest("hex");
 }
 

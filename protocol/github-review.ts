@@ -1,8 +1,9 @@
 export type GithubReview = {
-  user?: { login?: string } | string;
+  user?: { login?: string; type?: string } | string;
   state?: string;
   commit_id?: string;
   submitted_at?: string;
+  author_association?: string;
 };
 
 export type GithubReviewBinding = {
@@ -12,18 +13,38 @@ export type GithubReviewBinding = {
   reason?: string;
 };
 
+const AUTHORITATIVE_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+export function resolveGithubHeadSha(workspaceRoot: string, localHead: string): string {
+  return process.env.GITHUB_PR_HEAD_SHA?.trim() || localHead;
+}
+
 export function verifyGithubApprovingReview(
   reviews: GithubReview[],
   headSha: string,
 ): GithubReviewBinding {
-  const matching = reviews
-    .filter((review) => review.state === "APPROVED" && review.commit_id === headSha)
-    .sort((left, right) => (left.submitted_at ?? "").localeCompare(right.submitted_at ?? ""));
-  const latest = matching.at(-1);
-  if (!latest) {
-    return { ok: false, reason: "no approving GitHub review matches the current head SHA" };
+  const latestByReviewer = new Map<string, GithubReview>();
+  reviews.forEach((review, index) => {
+    const reviewer = reviewerLogin(review);
+    if (!reviewer || !isAuthoritativeReview(review)) {
+      return;
+    }
+    const previous = latestByReviewer.get(reviewer);
+    if (!previous || compareReviews(previous, review, index) <= 0) {
+      latestByReviewer.set(reviewer, review);
+    }
+  });
+
+  const latest = [...latestByReviewer.values()];
+  if (latest.some((review) => review.state === "CHANGES_REQUESTED")) {
+    return { ok: false, reason: "an authoritative reviewer requested changes" };
   }
-  const approver = typeof latest.user === "string" ? latest.user : latest.user?.login;
+
+  const approved = latest.find((review) => review.state === "APPROVED" && review.commit_id === headSha);
+  if (!approved) {
+    return { ok: false, reason: "no authoritative approving GitHub review matches the current head SHA" };
+  }
+  const approver = reviewerLogin(approved);
   if (!approver) {
     return { ok: false, reason: "approving GitHub review is missing a reviewer identity" };
   }
@@ -31,15 +52,6 @@ export function verifyGithubApprovingReview(
 }
 
 export async function loadGithubPullReviews(): Promise<GithubReview[] | undefined> {
-  const injected = process.env.EH_GITHUB_REVIEWS_JSON?.trim();
-  if (injected) {
-    const parsed: unknown = JSON.parse(injected);
-    if (!Array.isArray(parsed)) {
-      throw new Error("EH_GITHUB_REVIEWS_JSON must be a JSON array");
-    }
-    return parsed as GithubReview[];
-  }
-
   const token = process.env.GITHUB_TOKEN?.trim();
   const repository = process.env.GITHUB_REPOSITORY?.trim();
   const pullNumber = process.env.EH_GITHUB_PR?.trim() ?? pullNumberFromRef(process.env.GITHUB_REF);
@@ -62,6 +74,38 @@ export async function loadGithubPullReviews(): Promise<GithubReview[] | undefine
     throw new Error("GitHub review lookup returned a non-array payload");
   }
   return parsed as GithubReview[];
+}
+
+export async function loadGithubReviewBinding(workspaceRoot: string, localHead: string): Promise<GithubReviewBinding | undefined> {
+  const reviews = await loadGithubPullReviews();
+  if (!reviews) {
+    return undefined;
+  }
+  return verifyGithubApprovingReview(reviews, resolveGithubHeadSha(workspaceRoot, localHead));
+}
+
+function isAuthoritativeReview(review: GithubReview): boolean {
+  if (!AUTHORITATIVE_ASSOCIATIONS.has(review.author_association ?? "")) {
+    return false;
+  }
+  const user = review.user;
+  if (typeof user === "object" && user?.type === "Bot") {
+    return false;
+  }
+  const login = reviewerLogin(review);
+  return Boolean(login) && !login?.endsWith("[bot]");
+}
+
+function reviewerLogin(review: GithubReview): string | undefined {
+  return typeof review.user === "string" ? review.user : review.user?.login;
+}
+
+function compareReviews(left: GithubReview, right: GithubReview, rightIndex: number): number {
+  const time = (left.submitted_at ?? "").localeCompare(right.submitted_at ?? "");
+  if (time !== 0) {
+    return time;
+  }
+  return rightIndex === 0 ? 0 : -1;
 }
 
 function pullNumberFromRef(ref: string | undefined): string | undefined {

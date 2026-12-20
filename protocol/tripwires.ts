@@ -19,7 +19,7 @@ const CONTENT_PATTERNS: Array<{ reason: string; match: string; pattern: RegExp }
 
 const ASSERTION_PATTERN = /\b(expect|assert|toBe|toEqual|toContain|toThrow)\b/;
 const GATE_PATH_PATTERN =
-  /^(protocol\/|scripts\/|tests\/(?:.*\/)?support[^/]*$|(?:.*\/)?package\.json$|bun\.lock$|bun\.lockb$|(?:.*\/)?bunfig\.toml$|tsconfig.*\.json$|moon\.yml$|\.moon\/|\.github\/workflows\/|\.claude\/|\.gitignore$|AGENTS\.md$|stryker.*\.(?:json|js|mjs|cjs|ts)$|vitest\.config\.[^/]+$|oxlint.*\.(?:json|jsonc)$|\.oxlintrc(?:\.[^/]+)?$)/;
+  /^(protocol\/|scripts\/|tests\/(?:.*\/)?support[^/]*$|(?:.*\/)?package\.json$|bun\.lock$|bun\.lockb$|(?:.*\/)?bunfig\.toml$|tsconfig.*\.json$|moon\.yml$|\.moon\/|\.github\/workflows\/|\.github\/approvers\.pub$|approvers\.pub$|\.claude\/|\.gitignore$|AGENTS\.md$|stryker.*\.(?:json|js|mjs|cjs|ts)$|vitest\.config\.[^/]+$|oxlint.*\.(?:json|jsonc)$|\.oxlintrc(?:\.[^/]+)?$)/;
 const TEST_FILE_PATTERN = /(?:^|\/)[^/]+\.(?:test|spec)\.[^/]+$/;
 
 export type TripwireScanOptions = {

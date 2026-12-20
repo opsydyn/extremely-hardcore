@@ -10,6 +10,7 @@ import { captureEvidence } from "../../protocol/evidence";
 import { canonicalApprovalPayload } from "../../protocol/approvals";
 import { verifyGithubApprovingReview } from "../../protocol/github-review";
 import { scanTripwires } from "../../protocol/tripwires";
+import { transitionToComplete } from "../../protocol/transition";
 import { validateCompletion } from "../../protocol/validate-run";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
 import { createGitWorkspace } from "./support";
@@ -292,13 +293,207 @@ describe("canary and approval hardening", () => {
   });
 });
 
+describe("B1-B4 signing and GitHub review blockers", () => {
+  test("B1: unsigned high-risk approval fails closed by default", async () => {
+    const root = workspace("hardening unsigned default ");
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    const command = [
+      "bun",
+      "-e",
+      "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+    ];
+    const runPath = writeRun(root, "unsigned-default", { risk: "high" });
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordApproval(runPath, {
+      approver: "Alan Currie",
+      decision: "approved",
+      gate: "complete",
+      workspaceFingerprint: fingerprint,
+      reason: "unsigned name-only approval",
+    });
+
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.map(({ code }) => code).some((code) => code.startsWith("approval."))).toBe(true);
+
+    const transition = transitionToComplete(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(transition.ok).toBe(false);
+
+    writeFileSync(join(runPath, "transitions.jsonl"), `${JSON.stringify({
+      schemaVersion: 1,
+      transitionId: "forced",
+      from: "implemented",
+      to: "complete",
+      at: new Date().toISOString(),
+      workspaceFingerprint: fingerprint,
+      evidenceIds: [],
+    })}\n`);
+    const hook = Bun.spawnSync(["bun", HOOK_PATH, runPath], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(hook.exitCode).toBe(2);
+  });
+
+  test("B2: missing public key fails closed and approvers.pub is fingerprinted", async () => {
+    const root = workspace("hardening missing pubkey ");
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    const command = [
+      "bun",
+      "-e",
+      "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+    ];
+    const runPath = writeRun(root, "missing-pubkey", { risk: "high" });
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordApproval(runPath, {
+      approver: "Alan Currie",
+      decision: "approved",
+      gate: "complete",
+      workspaceFingerprint: fingerprint,
+      reason: "no trusted key configured",
+      signature: "Zm9yZ2Vk",
+    });
+    const missingKey = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(missingKey.ok).toBe(false);
+
+    const before = computeWorkspaceFingerprint(root);
+    writeFileSync(join(root, "approvers.pub"), "-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----\n");
+    expect(computeWorkspaceFingerprint(root)).not.toBe(before);
+    expect(scanTripwires(root).some((finding) => finding.file === "approvers.pub")).toBe(true);
+    writeFileSync(join(root, "approvers.pub"), "-----BEGIN PUBLIC KEY-----\nchanged\n-----END PUBLIC KEY-----\n");
+    expect(scanTripwires(root).some((finding) => finding.file === "approvers.pub")).toBe(true);
+  });
+
+  test("B3: EH_GITHUB_REVIEWS_JSON has no effect on approval validation", async () => {
+    const root = workspace("hardening reviews env ");
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    const command = [
+      "bun",
+      "-e",
+      "const text = await Bun.file('guard.ts').text(); process.exit(text.includes('allowed = true') ? 0 : 1)",
+    ];
+    const runPath = writeRun(root, "reviews-env", { risk: "high" });
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const previous = process.env.EH_GITHUB_REVIEWS_JSON;
+    process.env.EH_GITHUB_REVIEWS_JSON = JSON.stringify([
+      {
+        user: { login: "alan" },
+        state: "APPROVED",
+        commit_id: head,
+        author_association: "OWNER",
+      },
+    ]);
+    try {
+      const result = validateCompletion(runPath, {
+        workspaceFingerprint: computeWorkspaceFingerprint(root),
+        workspaceRoot: root,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.errors.map(({ code }) => code)).toContain("approval.required");
+    } finally {
+      if (previous === undefined) {
+        delete process.env.EH_GITHUB_REVIEWS_JSON;
+      } else {
+        process.env.EH_GITHUB_REVIEWS_JSON = previous;
+      }
+    }
+  });
+
+  test("B4: GitHub review binding rejects bots, later changes requested, and mismatched SHAs", () => {
+    const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    expect(verifyGithubApprovingReview([
+      {
+        user: { login: "random-user" },
+        state: "APPROVED",
+        commit_id: head,
+        author_association: "NONE",
+      },
+    ], head).ok).toBe(false);
+    expect(verifyGithubApprovingReview([
+      {
+        user: { login: "dependabot[bot]", type: "Bot" },
+        state: "APPROVED",
+        commit_id: head,
+        author_association: "COLLABORATOR",
+      },
+    ], head).ok).toBe(false);
+    expect(verifyGithubApprovingReview([
+      {
+        user: { login: "alan" },
+        state: "APPROVED",
+        commit_id: head,
+        author_association: "OWNER",
+        submitted_at: "2026-12-20T10:00:00Z",
+      },
+      {
+        user: { login: "alan" },
+        state: "CHANGES_REQUESTED",
+        commit_id: head,
+        author_association: "OWNER",
+        submitted_at: "2026-12-20T11:00:00Z",
+      },
+    ], head).ok).toBe(false);
+    expect(verifyGithubApprovingReview([
+      {
+        user: { login: "alan" },
+        state: "APPROVED",
+        commit_id: head,
+        author_association: "OWNER",
+      },
+    ], head)).toMatchObject({ ok: true, approver: "alan", commitId: head });
+    expect(verifyGithubApprovingReview([
+      {
+        user: { login: "alan" },
+        state: "APPROVED",
+        commit_id: other,
+        author_association: "OWNER",
+      },
+    ], head).ok).toBe(false);
+  });
+});
+
 test("binds a GitHub approving review to the exact head SHA", () => {
   const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   expect(verifyGithubApprovingReview([
-    { user: { login: "alan" }, state: "APPROVED", commit_id: head },
+    { user: { login: "alan" }, state: "APPROVED", commit_id: head, author_association: "OWNER" },
   ], head)).toMatchObject({ ok: true, approver: "alan", commitId: head });
   expect(verifyGithubApprovingReview([
-    { user: { login: "alan" }, state: "APPROVED", commit_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+    { user: { login: "alan" }, state: "APPROVED", commit_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", author_association: "OWNER" },
   ], head).ok).toBe(false);
 });
 

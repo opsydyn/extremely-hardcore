@@ -5,9 +5,8 @@ import { join } from "node:path";
 import { recordCanary, readCanaries, validateCanary } from "../../protocol/canary";
 import { validateCompletion } from "../../protocol/validate-run";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { createGitWorkspace, installTestApprover, recordSignedTestApproval } from "./support";
 
 const CANARY_COMMAND = [
   "bun",
@@ -23,9 +22,10 @@ afterEach(() => {
   }
 });
 
-async function createHighRiskRun(): Promise<{ root: string; runPath: string }> {
+async function createHighRiskRun(): Promise<{ root: string; runPath: string; approver: ReturnType<typeof installTestApprover> }> {
   const root = createGitWorkspace("extremely-hardcore canary ");
   roots.push(root);
+  const approver = installTestApprover(root);
   writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
   execFileSync("git", ["add", "guard.ts"], { cwd: root });
   execFileSync("git", ["commit", "-qm", "guard"], { cwd: root });
@@ -52,7 +52,7 @@ async function createHighRiskRun(): Promise<{ root: string; runPath: string }> {
     criterionId: "checks-pass",
     command: CANARY_COMMAND,
   });
-  return { root, runPath };
+  return { root, runPath, approver };
 }
 
 describe("negative-control canary", () => {
@@ -92,16 +92,8 @@ describe("negative-control canary", () => {
   });
 
   test("high-risk completion requires a current canary", async () => {
-    const { root, runPath } = await createHighRiskRun();
+    const { root, runPath, approver } = await createHighRiskRun();
     const fingerprint = computeWorkspaceFingerprint(root);
-    recordApproval(runPath, {
-      approver: "reviewer",
-      decision: "approved",
-      gate: "complete",
-      workspaceFingerprint: fingerprint,
-      reason: "reviewed",
-    });
-
     const missing = validateCompletion(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root });
     expect(missing.errors.map(({ code }) => code)).toContain("canary.required");
 
@@ -111,6 +103,12 @@ describe("negative-control canary", () => {
       find: "true",
       replace: "false",
       command: CANARY_COMMAND,
+    });
+    recordSignedTestApproval(runPath, approver, {
+      approver: "reviewer",
+      decision: "approved",
+      workspaceFingerprint: computeWorkspaceFingerprint(root),
+      reason: "reviewed",
     });
 
     const valid = validateCompletion(runPath, {

@@ -1,11 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { readApprovals, signedApprovalRequired, verifyApprovalSignature } from "./approvals";
+import { loadApproverPublicKeys, readApprovals, verifyApprovalSignature } from "./approvals";
 import { validateCanary } from "./canary";
 import { effectiveRisk } from "./gate";
-import { verifyGithubApprovingReview, type GithubReview, type GithubReviewBinding } from "./github-review";
+import type { GithubReviewBinding } from "./github-review";
 import { classifyRisk } from "./risk";
 import { tryScanTripwires } from "./tripwires";
 import type { EvidenceRecord, RunDefinition, StructuredVerdict, ValidationError, ValidationResult, VerdictKind } from "./types";
@@ -17,6 +16,7 @@ export type CompletionValidationOptions = {
   workspaceRoot?: string;
   requireSignedApproval?: boolean;
   githubReview?: GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function validateCompletion(
@@ -209,16 +209,16 @@ export function validateCompletion(
   const risk = effectiveRisk(run.risk, tripwires);
 
   if (risk === "high") {
-    const githubApproved = (options.githubReview ?? githubReviewFromEnv(workspaceRoot))?.ok === true;
+    const githubApproved = options.githubReview?.ok === true;
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
-    const requireSigned = signedApprovalRequired(options.requireSignedApproval === true);
+    const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? []);
     if (!approval && !githubApproved) {
       errors.push({
         code: "approval.required",
-        message: "high-risk completion requires a human approval",
+        message: "high-risk completion requires a signed human approval or verified GitHub review",
       });
-    } else if (approval && (approval.gate !== "complete" || approval.workspaceFingerprint !== options.workspaceFingerprint)) {
+    } else if (approval && (approval.gate !== "complete" || approval.workspaceFingerprint !== options.workspaceFingerprint) && !githubApproved) {
       errors.push({
         code: "approval.stale",
         message: `${approval.approvalId} approval belongs to a different workspace fingerprint or gate`,
@@ -228,7 +228,12 @@ export function validateCompletion(
         code: "approval.rejected",
         message: `${approval.approvalId} approval was rejected`,
       });
-    } else if (approval && requireSigned && !verifyApprovalSignature(runPath, approval) && !githubApproved) {
+    } else if (!githubApproved && publicKeys.length === 0) {
+      errors.push({
+        code: "approval.missing-key",
+        message: "high-risk completion requires a trusted approver public key or verified GitHub review",
+      });
+    } else if (approval && !verifyApprovalSignature(runPath, approval, workspaceRoot, options.approverPublicKeys ?? []) && !githubApproved) {
       errors.push({
         code: approval.signature ? "approval.invalid-signature" : "approval.unsigned",
         message: `${approval.approvalId} high-risk approval is unsigned or does not match the authorised public key`,
@@ -381,23 +386,6 @@ function isStructuredVerdict(value: unknown): value is StructuredVerdict {
 
 function tryWorkspaceRoot(runPath: string): string | undefined {
   return tryFindWorkspaceRoot(runPath);
-}
-
-function githubReviewFromEnv(workspaceRoot: string | undefined): GithubReviewBinding | undefined {
-  const injected = process.env.EH_GITHUB_REVIEWS_JSON?.trim();
-  if (!injected || !workspaceRoot) {
-    return undefined;
-  }
-  const parsed: unknown = JSON.parse(injected);
-  if (!Array.isArray(parsed)) {
-    return { ok: false, reason: "EH_GITHUB_REVIEWS_JSON must be a JSON array" };
-  }
-  const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: workspaceRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-  return verifyGithubApprovingReview(parsed as GithubReview[], headSha);
 }
 
 class UnsafeRunArtifactPathError extends Error {}

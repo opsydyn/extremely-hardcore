@@ -5,7 +5,7 @@ import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals"
 import { createAttestation } from "../protocol/attestation";
 import { writeEvidenceBundle } from "../protocol/bundle";
 import { recordCanary } from "../protocol/canary";
-import { loadGithubPullReviews, verifyGithubApprovingReview } from "../protocol/github-review";
+import { loadGithubReviewBinding } from "../protocol/github-review";
 import { initRun } from "../protocol/init-run";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
 import { readRunStatus, type RunStatus } from "../protocol/status";
@@ -44,22 +44,22 @@ export async function main(args: string[]): Promise<number> {
       return await evidenceCommand(rest);
     }
     if (command === "validate") {
-      return validateCommand(rest);
+      return await validateCommand(rest);
     }
     if (command === "transition") {
-      return transitionCommand(rest);
+      return await transitionCommand(rest);
     }
     if (command === "status") {
-      return statusCommand(rest);
+      return await statusCommand(rest);
     }
     if (command === "approve") {
       return approveCommand(rest);
     }
     if (command === "summary") {
-      return summaryCommand(rest);
+      return await summaryCommand(rest);
     }
     if (command === "attest") {
-      return attestCommand(rest);
+      return await attestCommand(rest);
     }
     if (command === "ci") {
       return await ciCommand(rest);
@@ -71,7 +71,7 @@ export async function main(args: string[]): Promise<number> {
       return tripwiresCommand(rest);
     }
     if (command === "stop-hook") {
-      return stopHookCommand(rest);
+      return await stopHookCommand(rest);
     }
 
     throw new UsageError(USAGE);
@@ -125,8 +125,7 @@ function initCommand(args: string[]): number {
   return 0;
 }
 
-function validateCommand(args: string[]): number {
-  const requireSignedApproval = args.includes("--require-signed-approval");
+async function validateCommand(args: string[]): Promise<number> {
   const positional = args.filter((argument) => argument !== "--require-signed-approval");
   const [runPath] = positional;
   if (!runPath || positional.length !== 1) {
@@ -136,7 +135,12 @@ function validateCommand(args: string[]): number {
   const workspaceRoot = findWorkspaceRoot(runPath);
   const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
   writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
-  const result = validateCompletion(runPath, { workspaceFingerprint, workspaceRoot, requireSignedApproval });
+  const result = validateCompletion(runPath, {
+    workspaceFingerprint,
+    workspaceRoot,
+    requireSignedApproval: true,
+    githubReview: await currentGithubReview(workspaceRoot),
+  });
   if (!result.ok) {
     printErrors(result);
     return 1;
@@ -146,7 +150,7 @@ function validateCommand(args: string[]): number {
   return 0;
 }
 
-function transitionCommand(args: string[]): number {
+async function transitionCommand(args: string[]): Promise<number> {
   const [runPath, target, ...flags] = args;
   if (!runPath || !isRunState(target) || flags.length > 2 || flags.length === 1 ||
     (flags.length > 0 && flags[0] !== "--reason")) {
@@ -163,6 +167,7 @@ function transitionCommand(args: string[]): number {
     ? transitionToComplete(runPath, {
         workspaceFingerprint,
         workspaceRoot,
+        githubReview: await currentGithubReview(workspaceRoot),
         ...(reason ? { reason } : {}),
       })
     : transitionTo(runPath, target, {
@@ -179,13 +184,15 @@ function transitionCommand(args: string[]): number {
   return 0;
 }
 
-function statusCommand(args: string[]): number {
+async function statusCommand(args: string[]): Promise<number> {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
     throw new UsageError(USAGE);
   }
+  const workspaceRoot = findWorkspaceRoot(runPath);
   const status = readRunStatus(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    githubReview: await currentGithubReview(workspaceRoot),
   });
   console.log(JSON.stringify(status, null, 2));
   return 0;
@@ -226,24 +233,26 @@ function approveCommand(args: string[]): number {
   return 0;
 }
 
-function summaryCommand(args: string[]): number {
+async function summaryCommand(args: string[]): Promise<number> {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
     throw new UsageError(USAGE);
   }
-  const status = getStatus(runPath);
+  const status = await getStatus(runPath);
   console.log(formatSummary(status));
   return status.validation.ok && status.state === "complete" ? 0 : 1;
 }
 
-function attestCommand(args: string[]): number {
+async function attestCommand(args: string[]): Promise<number> {
   const [runPath, outputPath] = args;
   if (!runPath || args.length > 2) {
     throw new UsageError(USAGE);
   }
+  const workspaceRoot = findWorkspaceRoot(runPath);
   const attestation = createAttestation(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
-    workspaceRoot: findWorkspaceRoot(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    workspaceRoot,
+    githubReview: await currentGithubReview(workspaceRoot),
   });
   if (outputPath) {
     mkdirSync(dirname(resolve(outputPath)), { recursive: true });
@@ -256,7 +265,6 @@ function attestCommand(args: string[]): number {
 }
 
 async function ciCommand(args: string[]): Promise<number> {
-  const requireSignedApproval = args.includes("--require-signed-approval");
   const positional = args.filter((argument) => argument !== "--require-signed-approval");
   if (positional.length > 2) {
     throw new UsageError(USAGE);
@@ -270,19 +278,13 @@ async function ciCommand(args: string[]): Promise<number> {
   );
   mkdirSync(directory, { recursive: true });
   const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
-  const reviews = await loadGithubPullReviews();
-  const githubReview = reviews
-    ? verifyGithubApprovingReview(
-        reviews,
-        execFileSync("git", ["rev-parse", "HEAD"], { cwd: workspaceRoot, encoding: "utf8" }).trim(),
-      )
-    : undefined;
+  const githubReview = await currentGithubReview(workspaceRoot);
   const bundle = writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
-  const status = getStatus(runPath);
+  const status = await getStatus(runPath, githubReview);
   const attestation = createAttestation(runPath, {
     workspaceFingerprint,
     workspaceRoot,
-    requireSignedApproval,
+    requireSignedApproval: true,
     githubReview,
   });
   writeFileSync(join(directory, "summary.txt"), `${formatSummary(status)}\n`);
@@ -342,12 +344,14 @@ function tripwiresCommand(args: string[]): number {
   return failOnEscalation && escalated ? 1 : 0;
 }
 
-function stopHookCommand(args: string[]): number {
+async function stopHookCommand(args: string[]): Promise<number> {
   try {
     if (args.length > 1) {
       throw new UsageError(USAGE);
     }
-    const result = evaluateStopHook(process.cwd(), args[0]);
+    const result = evaluateStopHook(process.cwd(), args[0], {
+      githubReview: await currentGithubReview(findWorkspaceRoot(process.cwd())),
+    });
     for (const message of result.messages) {
       console.error(message);
     }
@@ -356,6 +360,14 @@ function stopHookCommand(args: string[]): number {
     console.error(error instanceof Error ? error.message : String(error));
     return 2;
   }
+}
+
+async function currentGithubReview(workspaceRoot: string) {
+  const localHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: workspaceRoot,
+    encoding: "utf8",
+  }).trim();
+  return loadGithubReviewBinding(workspaceRoot, localHead);
 }
 
 function resolveRunPath(candidate: string | undefined): string {
@@ -373,9 +385,14 @@ function looksLikeRunPath(candidate: string): boolean {
   return candidate.includes("/") || candidate.includes("\\") || candidate.startsWith(".");
 }
 
-function getStatus(runPath: string): RunStatus {
+async function getStatus(
+  runPath: string,
+  githubReview?: Awaited<ReturnType<typeof currentGithubReview>>,
+): Promise<RunStatus> {
+  const workspaceRoot = findWorkspaceRoot(runPath);
   return readRunStatus(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    githubReview: githubReview ?? await currentGithubReview(workspaceRoot),
   });
 }
 

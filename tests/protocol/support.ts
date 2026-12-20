@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { canonicalApprovalPayload, recordApproval } from "../../protocol/approvals";
 import { recordCanary } from "../../protocol/canary";
+import type { ApprovalDecision } from "../../protocol/types";
 
 export function createGitWorkspace(prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -22,6 +25,43 @@ export const CANARY_CHECK_COMMAND = [
   "-e",
   "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('protected work') ? 0 : 1)",
 ];
+
+export type TestApprover = {
+  publicPem: string;
+  privateKey: KeyObject;
+};
+
+export function installTestApprover(root: string): TestApprover {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  writeFileSync(join(root, "approvers.pub"), publicPem);
+  return { publicPem, privateKey };
+}
+
+export function recordSignedTestApproval(
+  runPath: string,
+  approverKeys: TestApprover,
+  options: {
+    approver: string;
+    decision: ApprovalDecision;
+    workspaceFingerprint: string;
+    reason: string;
+  },
+): void {
+  const timestamp = new Date().toISOString();
+  const payload = canonicalApprovalPayload(runPath, {
+    approver: options.approver,
+    decision: options.decision,
+    timestamp,
+    workspaceFingerprint: options.workspaceFingerprint,
+  });
+  recordApproval(runPath, {
+    ...options,
+    gate: "complete",
+    timestamp,
+    signature: sign(null, Buffer.from(payload), approverKeys.privateKey).toString("base64"),
+  });
+}
 
 export async function recordPassingCanary(runPath: string): Promise<void> {
   await recordCanary({

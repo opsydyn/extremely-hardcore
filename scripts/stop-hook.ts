@@ -1,12 +1,22 @@
 #!/usr/bin/env bun
 
+import { execFileSync } from "node:child_process";
+import { loadGithubReviewBinding } from "../protocol/github-review";
 import { evaluateStopHook } from "../protocol/stop-hook";
+import { findWorkspaceRoot } from "../protocol/workspace-fingerprint";
 
 export async function runStopHook(argv: string[], stdinText = ""): Promise<number> {
   try {
     parseHookPayload(stdinText);
     const runPath = argv[0];
-    const result = evaluateStopHook(process.cwd(), runPath);
+    const workspaceRoot = findWorkspaceRoot(process.cwd());
+    const localHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+    }).trim();
+    const result = evaluateStopHook(process.cwd(), runPath, {
+      githubReview: await loadGithubReviewBinding(workspaceRoot, localHead),
+    });
     for (const message of result.messages) {
       console.error(message);
     }

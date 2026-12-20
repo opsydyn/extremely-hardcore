@@ -47,7 +47,11 @@ export function discoverRunPath(startPath: string, explicit?: string): string | 
 export function evaluateStopHook(
   startPath: string,
   runPath?: string,
-  options: { requireSignedApproval?: boolean } = {},
+  options: {
+    requireSignedApproval?: boolean;
+    githubReview?: import("./github-review").GithubReviewBinding;
+    approverPublicKeys?: string[];
+  } = {},
 ): StopHookResult {
   try {
     const resolved = discoverRunPath(startPath, runPath);
@@ -68,7 +72,9 @@ export function evaluateStopHook(
     const validation = validateCompletion(resolved, {
       workspaceFingerprint,
       workspaceRoot,
-      requireSignedApproval: options.requireSignedApproval,
+      requireSignedApproval: true,
+      githubReview: options.githubReview,
+      approverPublicKeys: options.approverPublicKeys,
     });
     if (state === "complete" && validation.ok) {
       return { exitCode: 0, messages: [] };

@@ -3,7 +3,6 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "./schema-version";
 import type { ApprovalDecision, ApprovalRecord, CanaryRecord, EvidenceRecord, RunDefinition } from "./types";
-import { findWorkspaceRoot } from "./workspace-fingerprint";
 
 export type RecordApprovalOptions = {
   approver: string;
@@ -89,11 +88,16 @@ export function canonicalApprovalPayload(runPath: string, input: CanonicalApprov
   return JSON.stringify(payload);
 }
 
-export function signedApprovalRequired(requireSignedApproval = false): boolean {
-  return requireSignedApproval || loadApproverPublicKeys().length > 0;
+export function signedApprovalRequired(_requireSignedApproval = true): boolean {
+  return true;
 }
 
-export function verifyApprovalSignature(runPath: string, approval: ApprovalRecord): boolean {
+export function verifyApprovalSignature(
+  runPath: string,
+  approval: ApprovalRecord,
+  workspaceRoot?: string,
+  extraKeys: string[] = [],
+): boolean {
   if (!approval.signature) {
     return false;
   }
@@ -103,7 +107,7 @@ export function verifyApprovalSignature(runPath: string, approval: ApprovalRecor
     timestamp: approval.at,
     workspaceFingerprint: approval.workspaceFingerprint,
   });
-  return loadApproverPublicKeys().some((publicKey) => {
+  return loadApproverPublicKeys(workspaceRoot, extraKeys).some((publicKey) => {
     try {
       return verify(null, Buffer.from(payload), publicKey, Buffer.from(approval.signature ?? "", "base64"));
     } catch {
@@ -112,8 +116,8 @@ export function verifyApprovalSignature(runPath: string, approval: ApprovalRecor
   });
 }
 
-export function loadApproverPublicKeys(startPath = process.cwd()): string[] {
-  const keys: string[] = [];
+export function loadApproverPublicKeys(workspaceRoot?: string, extraKeys: string[] = []): string[] {
+  const keys: string[] = [...extraKeys];
   const inline = process.env.EH_APPROVER_PUBLIC_KEY?.trim();
   if (inline) {
     keys.push(inline);
@@ -122,14 +126,13 @@ export function loadApproverPublicKeys(startPath = process.cwd()): string[] {
   if (configuredPath && existsSync(configuredPath)) {
     keys.push(readFileSync(configuredPath, "utf8"));
   }
-  try {
-    const root = findWorkspaceRoot(startPath);
-    const defaultPath = join(root, ".extremely-hardcore", "approvers.pub");
-    if (existsSync(defaultPath)) {
-      keys.push(readFileSync(defaultPath, "utf8"));
+  if (workspaceRoot) {
+    for (const relativePath of ["approvers.pub", join(".github", "approvers.pub")]) {
+      const candidate = join(workspaceRoot, relativePath);
+      if (existsSync(candidate)) {
+        keys.push(readFileSync(candidate, "utf8"));
+      }
     }
-  } catch {
-    // Public-key discovery is optional when the workspace root is unavailable.
   }
   return keys.flatMap(splitPublicKeys);
 }

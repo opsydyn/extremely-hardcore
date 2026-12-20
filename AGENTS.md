@@ -31,11 +31,13 @@ continue authorised work through relevant verification without extra stage appro
 When a protocol run exists, stamp `baselineRef` with `eh init`, then capture
 recognised Moon, Rat Stack, Spock, or mutation commands through `eh evidence` so
 structured verdicts are stored with the host log and any `--report` artefact.
-High-risk completion needs a fingerprint-bound `eh canary` record as well as human
-approval. When an authorised public key is configured, or `--require-signed-approval`
-is set, that approval must carry an Ed25519 signature over the canonical run
-payload, or CI may bind a GitHub approving review to the exact HEAD SHA. Private
-keys stay outside the repository. Agents should finish with `eh stop-hook`; exit 2
+High-risk completion needs a fingerprint-bound `eh canary` record and a signed
+human approval. The approval must carry an Ed25519 signature over the canonical
+run payload, or CI may bind a verified GitHub approving review from an OWNER,
+MEMBER, or COLLABORATOR to `GITHUB_PR_HEAD_SHA`. Trusted public keys come from
+`EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or gate-protected
+`approvers.pub` / `.github/approvers.pub`. Private keys stay outside the
+repository. Unsigned high-risk approval fails closed. Agents should finish with `eh stop-hook`; exit 2
 means proof is missing, stale, or failing. `stop_hook_active` does not skip
 validation, and `run_path` must stay inside this repository's
 `.extremely-hardcore/runs/` directory.

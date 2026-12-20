@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import { transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { CANARY_CHECK_COMMAND, createGitWorkspace, recordPassingCanary } from "./support";
+import { CANARY_CHECK_COMMAND, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 
@@ -60,21 +59,21 @@ test("ci writes summary and attestation and fails before completion", async () =
 
 test("approval and ci complete a high-risk run", async () => {
   const { root, runPath } = createRun("high");
+  const approver = installTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
     command: CANARY_CHECK_COMMAND,
   });
   const fingerprint = computeWorkspaceFingerprint(root);
-  recordApproval(runPath, {
+  await recordPassingCanary(runPath);
+  recordSignedTestApproval(runPath, approver, {
     approver: "test-reviewer",
     decision: "approved",
-    gate: "complete",
     workspaceFingerprint: fingerprint,
     reason: "reviewed",
   });
-  await recordPassingCanary(runPath);
-  const transition = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
+  const transition = transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root });
   expect(transition.ok).toBe(true);
   const outputDir = join(root, "ci-output");
   const result = runCli(root, ["ci", runPath, outputDir]);

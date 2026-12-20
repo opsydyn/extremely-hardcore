@@ -6,36 +6,33 @@ proposed
 
 ## context
 
-High-risk completion currently accepts a local `approvals.jsonl` record with an approver name and workspace fingerprint. That record is useful traceability, but an agent can forge `--approver "Alan Currie"` or replay an approval from another run. ADR 0018 and ADR 051 labelled approvals as local records, not signatures.
+High-risk completion previously accepted a local `approvals.jsonl` record with an approver name and workspace fingerprint. Optional Ed25519 signing closed some forgeries, but unsigned approvals still succeeded when no public key was configured. Keys loaded from `.extremely-hardcore/approvers.pub` were also excluded from the workspace fingerprint and tripwires. Production validation could honour `EH_GITHUB_REVIEWS_JSON`.
 
 ## decision
 
-Keep schema version 1 and add optional Ed25519 signatures over a canonical payload `{ runId, workspaceFingerprint, evidenceDigests, canaryDigest, approver, decision, timestamp }`.
+Keep schema version 1 and require out-of-band approval for every high-risk completion:
 
-- `eh approve` accepts `--signature <base64>` or signs with `EH_APPROVER_PRIVATE_KEY_PATH` kept outside the repository.
-- Verification uses `EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or `.extremely-hardcore/approvers.pub`.
-- When an authorised public key is configured, or `--require-signed-approval` is set, unsigned or tampered approvals fail closed.
-- CI may alternatively bind a GitHub approving review to the exact pull-request head SHA.
-- Canary records include `runId` and must still match passing evidence in the same run.
+- A valid Ed25519 signature over `{ runId, workspaceFingerprint, evidenceDigests, canaryDigest, approver, decision, timestamp }`, or
+- A verified GitHub approving review from `OWNER`, `MEMBER`, or `COLLABORATOR`, using each reviewer's latest state and the PR head SHA.
 
-Unsigned local approvals remain valid only when no authorised public key is configured and signed approval is not required.
+Trusted public keys come from `EH_APPROVER_PUBLIC_KEY`, `EH_APPROVER_PUBKEY_PATH`, or gate-protected `approvers.pub` / `.github/approvers.pub` resolved from the workspace root. Those files are tripwired and fingerprinted. Missing keys fail closed unless a verified GitHub review is present. Production code does not read `EH_GITHUB_REVIEWS_JSON`. Private keys stay outside the repository.
 
 ## consequences
 
-- High-risk CI can demand a signature or a GitHub review bound to HEAD.
-- Private keys never belong in the repository.
-- Local unsigned approvals remain available for offline fixtures.
-- A signature does not replace evidence, tripwire, or canary checks.
+- Unsigned high-risk approvals fail closed everywhere, including `eh ci` and the Stop hook.
+- Fixtures must sign with an ephemeral test key or inject a typed GitHub review binding.
+- CI must pass `GITHUB_TOKEN`, `EH_GITHUB_PR`, and `GITHUB_PR_HEAD_SHA` when using review binding.
+- A signature or review does not replace evidence, tripwire, or canary checks.
 
 ## options considered
 
-### Keep name-only approvals
+### Keep optional signatures
 
-Rejected because the remaining audit found forged approver names and replayed records.
+Rejected because the sign-off audit found unsigned `--approver "Alan Currie"` still completed high-risk runs.
 
-### Require signatures for every high-risk run
+### Load keys from `.extremely-hardcore/approvers.pub`
 
-Rejected because existing fixtures and offline review still need an unsigned path when no trust anchor is configured.
+Rejected because that directory is excluded from fingerprinting and tripwires.
 
 ### Add a third-party signing library
 
@@ -43,12 +40,12 @@ Rejected because Node/Bun `node:crypto` already provides Ed25519.
 
 ## trade-offs
 
-The gate can now distinguish a configured human key or GitHub review from a local name string. The cost is key management outside the repository and stricter CI configuration.
+High-risk completion now needs a configured public key or a verified GitHub review. The cost is fixture updates and CI key/review wiring.
 
 ## follow-up work
 
 - Alan reviews the proposed trust model before merge.
-- Operators who want strict CI must configure a public key or `--require-signed-approval`.
+- Operators must publish a gate-protected public key or configure GitHub review binding in CI.
 
 ## review date
 

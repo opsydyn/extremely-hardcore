@@ -10,6 +10,8 @@ export type TransitionOptions = {
   workspaceFingerprint: string;
   workspaceRoot?: string;
   reason?: string;
+  githubReview?: import("./github-review").GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function transitionToComplete(
@@ -64,6 +66,8 @@ export function transitionTo(
     const validation = validateCompletion(runPath, {
       workspaceFingerprint: options.workspaceFingerprint,
       workspaceRoot: options.workspaceRoot,
+      githubReview: options.githubReview,
+      approverPublicKeys: options.approverPublicKeys,
     });
     if (!validation.ok) {
       return validation;

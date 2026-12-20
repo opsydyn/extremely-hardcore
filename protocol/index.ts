@@ -1,5 +1,5 @@
 export { recordApproval, readApprovals, canonicalApprovalPayload, verifyApprovalSignature } from "./approvals";
-export { verifyGithubApprovingReview, loadGithubPullReviews } from "./github-review";
+export { verifyGithubApprovingReview, loadGithubPullReviews, loadGithubReviewBinding, resolveGithubHeadSha } from "./github-review";
 export { initRun } from "./init-run";
 export { createAttestation } from "./attestation";
 export { writeEvidenceBundle } from "./bundle";

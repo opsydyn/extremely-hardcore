@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { recordApproval } from "../protocol/approvals";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals";
 import { recordCanary } from "../protocol/canary";
 import { captureEvidence } from "../protocol/evidence";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
@@ -150,13 +151,8 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     if (missing.ok || !missing.errors.some(({ code }) => code === "approval.required")) {
       throw new Error("high-risk completion was not approval-gated");
     }
-    recordApproval(runPath, {
-      approver: "controlled-dogfood",
-      decision: "approved",
-      gate: "complete",
-      workspaceFingerprint: computeWorkspaceFingerprint(root),
-      reason: "controlled approval path",
-    });
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    writeFileSync(join(root, "approvers.pub"), publicKey.export({ type: "spki", format: "pem" }).toString());
     const canaryCommand = [
       "bun",
       "-e",
@@ -169,6 +165,23 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
       find: "baseline",
       replace: "mutated",
       command: canaryCommand,
+    });
+    const timestamp = new Date().toISOString();
+    const workspaceFingerprint = computeWorkspaceFingerprint(root);
+    const payload = canonicalApprovalPayload(runPath, {
+      approver: "controlled-dogfood",
+      decision: "approved",
+      timestamp,
+      workspaceFingerprint,
+    });
+    recordApproval(runPath, {
+      approver: "controlled-dogfood",
+      decision: "approved",
+      gate: "complete",
+      workspaceFingerprint,
+      reason: "controlled approval path",
+      timestamp,
+      signature: sign(null, Buffer.from(payload), privateKey).toString("base64"),
     });
     frictionEvents += 3;
   }

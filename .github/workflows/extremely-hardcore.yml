@@ -7,10 +7,18 @@ on:
         description: Path to the committed change run directory
         required: true
         type: string
+      pr_number:
+        description: Pull request number used to load GitHub reviews
+        required: false
+        type: string
+      head_sha:
+        description: Pull request head SHA that approving reviews must match
+        required: false
+        type: string
       require_signed_approval:
         description: Reject unsigned or tampered high-risk approvals
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -33,16 +41,15 @@ jobs:
         env:
           EH_RUN_PATH: ${{ inputs.run_path }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EH_REQUIRE_SIGNED_APPROVAL: ${{ inputs.require_signed_approval }}
-        run: |
-          if [ "$EH_REQUIRE_SIGNED_APPROVAL" = "true" ]; then
-            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts" --require-signed-approval
-          else
-            bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts"
-          fi
+          EH_GITHUB_PR: ${{ inputs.pr_number || github.event.pull_request.number }}
+          GITHUB_PR_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+        run: bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts" --require-signed-approval
       - name: eh stop-hook
         env:
           EH_RUN_PATH: ${{ inputs.run_path }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EH_GITHUB_PR: ${{ inputs.pr_number || github.event.pull_request.number }}
+          GITHUB_PR_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
         run: bun run eh stop-hook "$EH_RUN_PATH"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -76,7 +76,7 @@ bun run eh status <run-path>
 
 Read `state`, `risk`, `criteria`, `blockers`, `validation`, and `nextAction`. Continue only from the recorded state. Use `summary` for a human review handoff, and record a reason when moving to `blocked`, `needs-human-decision`, or `abandoned`.
 
-High-risk runs require a human approval recorded against the current workspace fingerprint before `complete`. When an authorised public key is configured, that approval must be an Ed25519 signature over the canonical run payload, or CI may bind a GitHub approving review to HEAD. Unsigned local approval is traceability only.
+High-risk runs require a signed human approval recorded against the current workspace fingerprint before `complete`. The approval must be an Ed25519 signature over the canonical run payload, or CI may bind a verified GitHub approving review to the pull-request head SHA. Unsigned local approval cannot complete a high-risk run.
 
 If the workspace diff trips a check-weakening pattern, treat the run as high risk. High-risk completion also needs `bun run eh canary` to show a planted fault failed the check and was reverted. Use `bun run eh stop-hook` before claiming the workspace is verified.
 

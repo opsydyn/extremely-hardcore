@@ -34,6 +34,7 @@ export type AttestationOptions = {
   workspaceRoot?: string;
   requireSignedApproval?: boolean;
   githubReview?: GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function createAttestation(runPath: string, options: AttestationOptions): RunAttestation {

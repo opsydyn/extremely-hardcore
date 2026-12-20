@@ -20,6 +20,8 @@ export type RunStatus = {
 
 export type RunStatusOptions = {
   workspaceFingerprint: string;
+  githubReview?: import("./github-review").GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function readRunStatus(runPath: string, options: RunStatusOptions): RunStatus {
