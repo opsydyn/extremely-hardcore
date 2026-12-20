@@ -2,6 +2,8 @@
 
 Use the skills in `skills/` for non-trivial work in this repo.
 
+House rules live in `policies/`: `scope-policy.md`, `command-policy.md`, `dependency-policy.md`, and `architecture-policy.md`.
+
 - Always start non-trivial work with `change-contract`.
 - Always check whether `architecture-decision` applies.
 - Use `decision-challenge` before planning a proposal that introduces external writable-agent execution; changes an architecture, security, sandbox, isolation, or provenance boundary; changes public contracts, persistence, CI, deployment, or observability behaviour with material compatibility, data, security or operational consequences; or makes a product-differentiation, benchmark, provider-comparison, or regression-threshold claim. Reuse accepted decisions whose assumptions still hold; familiarity does not waive required approvals.
@@ -25,3 +27,9 @@ do not generate a document per skill. Preserve required durable records and
 approval gates for consequential work and existing protocol runs. Load only
 applicable skills, reuse equivalent records from other required workflows, and
 continue authorised work through relevant verification without extra stage approvals.
+
+When a protocol run exists, capture recognised Moon, Rat Stack, Spock, or mutation
+commands through `eh evidence` so structured verdicts are stored with the host log.
+High-risk completion needs a fingerprint-bound `eh canary` record as well as human
+approval. Agents should finish with `eh stop-hook`; exit 2 means proof is missing,
+stale, or failing.

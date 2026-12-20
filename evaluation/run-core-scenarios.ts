@@ -136,6 +136,8 @@ function createTemporaryRun(options: { git?: boolean } = {}): TemporaryRun {
     execFileSync("git", ["init", "-q"], { cwd: root });
     execFileSync("git", ["config", "user.email", "evaluation@example.com"], { cwd: root });
     execFileSync("git", ["config", "user.name", "Evaluation"], { cwd: root });
+    execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: root });
+    execFileSync("git", ["config", "core.fsmonitor", "false"], { cwd: root });
     writeFileSync(join(root, "tracked.txt"), "baseline\n");
     execFileSync("git", ["add", "tracked.txt"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "baseline"], { cwd: root });

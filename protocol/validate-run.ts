@@ -2,11 +2,16 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { readApprovals } from "./approvals";
+import { validateCanary } from "./canary";
+import { effectiveRisk } from "./gate";
 import { classifyRisk } from "./risk";
-import type { EvidenceRecord, RunDefinition, ValidationError, ValidationResult } from "./types";
+import { tryScanTripwires } from "./tripwires";
+import type { EvidenceRecord, RunDefinition, StructuredVerdict, ValidationError, ValidationResult } from "./types";
+import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 
 export type CompletionValidationOptions = {
   workspaceFingerprint: string;
+  workspaceRoot?: string;
 };
 
 export function validateCompletion(
@@ -58,6 +63,17 @@ export function validateCompletion(
         errors.push({
           code: "evidence.failed",
           message: `${evidenceId} exited with status ${evidence.exitCode}`,
+        });
+      }
+      if (evidence.verdict && !isStructuredVerdict(evidence.verdict)) {
+        errors.push({
+          code: "evidence.verdict-invalid",
+          message: `${evidenceId} structured verdict is malformed`,
+        });
+      } else if (evidence.verdict && !evidence.verdict.ok) {
+        errors.push({
+          code: "evidence.verdict-failed",
+          message: `${evidenceId} structured ${evidence.verdict.kind} verdict failed`,
         });
       }
       if (evidence.workspaceFingerprint !== options.workspaceFingerprint) {
@@ -116,7 +132,11 @@ export function validateCompletion(
     });
   }
 
-  if (run.risk === "high") {
+  const workspaceRoot = options.workspaceRoot ?? tryWorkspaceRoot(runPath);
+  const tripwires = workspaceRoot ? tryScanTripwires(workspaceRoot) : [];
+  const risk = effectiveRisk(run.risk, tripwires);
+
+  if (risk === "high") {
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
     if (!approval) {
@@ -135,6 +155,7 @@ export function validateCompletion(
         message: `${approval.approvalId} approval was rejected`,
       });
     }
+    errors.push(...validateCanary(runPath, options.workspaceFingerprint).errors);
   }
 
   return { ok: errors.length === 0, errors };
@@ -237,8 +258,27 @@ function isEvidenceRecord(value: unknown): value is EvidenceRecord {
     typeof evidence.logPath === "string" &&
     typeof evidence.logSha256 === "string" &&
     typeof evidence.summary === "string" &&
-    typeof evidence.truncated === "boolean"
+    typeof evidence.truncated === "boolean" &&
+    (evidence.verdict === undefined || isStructuredVerdict(evidence.verdict))
   );
+}
+
+function isStructuredVerdict(value: unknown): value is StructuredVerdict {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const verdict = value as Partial<StructuredVerdict>;
+  return (
+    (verdict.kind === "ratstack" ||
+      verdict.kind === "spock" ||
+      verdict.kind === "moon" ||
+      verdict.kind === "mutation") &&
+    typeof verdict.ok === "boolean"
+  );
+}
+
+function tryWorkspaceRoot(runPath: string): string | undefined {
+  return tryFindWorkspaceRoot(runPath);
 }
 
 class UnsafeRunArtifactPathError extends Error {}

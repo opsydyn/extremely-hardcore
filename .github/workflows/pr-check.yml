@@ -24,3 +24,5 @@ jobs:
       - run: bun run validate
       - run: bun run test
       - run: bun run --no-install tsc --noEmit
+      - name: eh verification gate tests
+        run: bun test ./tests/protocol/verdicts.test.ts ./tests/protocol/tripwires.test.ts ./tests/protocol/canary.test.ts ./tests/protocol/ci-gate.test.ts ./tests/protocol/stop-hook.test.ts ./tests/protocol/evidence-verdict.test.ts

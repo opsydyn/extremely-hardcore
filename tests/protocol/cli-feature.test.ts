@@ -5,7 +5,7 @@ import { captureEvidence } from "../../protocol/evidence";
 import { recordApproval } from "../../protocol/approvals";
 import { transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { createGitWorkspace, recordPassingCanary } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 
@@ -73,6 +73,7 @@ test("approval and ci complete a high-risk run", async () => {
     workspaceFingerprint: fingerprint,
     reason: "reviewed",
   });
+  await recordPassingCanary(runPath);
   const transition = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
   expect(transition.ok).toBe(true);
   const outputDir = join(root, "ci-output");

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { recordApproval } from "../protocol/approvals";
+import { recordCanary } from "../protocol/canary";
 import { captureEvidence } from "../protocol/evidence";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
 import type { RunDefinition, Risk } from "../protocol/types";
@@ -156,7 +157,18 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
       workspaceFingerprint: computeWorkspaceFingerprint(root),
       reason: "controlled approval path",
     });
-    frictionEvents += 2;
+    await recordCanary({
+      runPath,
+      file: "tracked.txt",
+      find: "baseline",
+      replace: "mutated",
+      command: [
+        "bun",
+        "-e",
+        "const text = await Bun.file('tracked.txt').text(); process.exit(text.includes('mutated') ? 1 : 0)",
+      ],
+    });
+    frictionEvents += 3;
   }
   const completed = transitionToComplete(runPath, {
     workspaceFingerprint: computeWorkspaceFingerprint(root),
@@ -169,6 +181,8 @@ function createRun(root: string, id: string, risk: Risk): string {
   execFileSync("git", ["init", "-q"], { cwd: root });
   execFileSync("git", ["config", "user.email", "dogfood@example.com"], { cwd: root });
   execFileSync("git", ["config", "user.name", "Controlled Dogfood"], { cwd: root });
+  execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: root });
+  execFileSync("git", ["config", "core.fsmonitor", "false"], { cwd: root });
   writeFileSync(join(root, "tracked.txt"), "baseline\n");
   execFileSync("git", ["add", "tracked.txt"], { cwd: root });
   execFileSync("git", ["commit", "-qm", "baseline"], { cwd: root });

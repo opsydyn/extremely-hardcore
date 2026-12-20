@@ -78,6 +78,8 @@ Read `state`, `risk`, `criteria`, `blockers`, `validation`, and `nextAction`. Co
 
 High-risk runs require a human approval recorded against the current workspace fingerprint before `complete`. Approval is a gate record, not a claim that the local workspace is tamper-resistant.
 
+If the workspace diff trips a check-weakening pattern, treat the run as high risk. High-risk completion also needs `bun run eh canary` to show a planted fault failed the check and was reverted. Use `bun run eh stop-hook` before claiming the workspace is verified.
+
 ## quality bar
 
 Add a document, test or review only if required or likely to change the

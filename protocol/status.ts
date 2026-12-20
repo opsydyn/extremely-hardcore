@@ -1,7 +1,10 @@
 import { readApprovals } from "./approvals";
+import { effectiveRisk } from "./gate";
 import { deriveCurrentState, readTransitions } from "./transition";
+import { tryScanTripwires } from "./tripwires";
 import { readRun, validateCompletion } from "./validate-run";
 import type { RunState, ValidationResult } from "./types";
+import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 
 export type RunStatus = {
   schemaVersion: 1;
@@ -27,9 +30,10 @@ export function readRunStatus(runPath: string, options: RunStatusOptions): RunSt
   const currentApproval = approvals.at(-1);
   const covered = run.acceptanceCriteria.filter((criterion) => criterion.evidenceIds.length > 0).length;
   const openBlockers = run.blockers.filter((blocker) => blocker.status === "open").length;
+  const risk = effectiveRisk(run.risk, tryScanTripwires(tryRoot(runPath) ?? runPath));
   const nextAction = getNextAction({
     state,
-    risk: run.risk,
+    risk,
     covered,
     total: run.acceptanceCriteria.length,
     openBlockers,
@@ -40,7 +44,7 @@ export function readRunStatus(runPath: string, options: RunStatusOptions): RunSt
   return {
     schemaVersion: 1,
     changeId: run.changeId,
-    risk: run.risk,
+    risk,
     state,
     criteria: { total: run.acceptanceCriteria.length, covered },
     blockers: {
@@ -48,9 +52,9 @@ export function readRunStatus(runPath: string, options: RunStatusOptions): RunSt
       resolved: run.blockers.length - openBlockers,
     },
     approvals: {
-      required: run.risk === "high",
+      required: risk === "high",
       recorded: approvals.length,
-      current: run.risk !== "high" || currentApproval?.workspaceFingerprint === options.workspaceFingerprint,
+      current: risk !== "high" || currentApproval?.workspaceFingerprint === options.workspaceFingerprint,
     },
     validation,
     nextAction,
@@ -97,4 +101,8 @@ function getNextAction(input: {
     return "inspect validation errors and recapture or resolve the failing gate";
   }
   return "request the guarded completion transition";
+}
+
+function tryRoot(runPath: string): string | undefined {
+  return tryFindWorkspaceRoot(runPath);
 }

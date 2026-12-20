@@ -56,6 +56,55 @@ export type ApprovalRecord = {
   reason: string;
 };
 
+export type VerdictKind = "ratstack" | "spock" | "moon" | "mutation";
+
+export type StructuredVerdict = {
+  kind: VerdictKind;
+  ok: boolean;
+  passed?: number;
+  failed?: number;
+  total?: number;
+  proved?: number;
+  unknown?: number;
+  obligations?: number;
+  killed?: number;
+  survived?: number;
+  detail?: string;
+};
+
+export type TripwireFinding = {
+  file: string;
+  reason: string;
+  match: string;
+};
+
+export type CanaryRecord = {
+  schemaVersion: typeof SCHEMA_VERSION;
+  canaryId: string;
+  at: string;
+  file: string;
+  find: string;
+  replace: string;
+  command: {
+    executable: string;
+    args: string[];
+  };
+  checkExitCode: number;
+  checkFailed: boolean;
+  reverted: boolean;
+  workspaceFingerprint: string;
+};
+
+export type EvidenceBundle = {
+  schemaVersion: typeof SCHEMA_VERSION;
+  workspaceFingerprint: string;
+  declaredRisk: Risk;
+  effectiveRisk: Risk;
+  tripwires: TripwireFinding[];
+  verdicts: Array<{ evidenceId: string; verdict: StructuredVerdict }>;
+  canaryId?: string;
+};
+
 export type EvidenceRecord = {
   schemaVersion: typeof SCHEMA_VERSION;
   evidenceId: string;
@@ -72,6 +121,7 @@ export type EvidenceRecord = {
   logSha256: string;
   summary: string;
   truncated: boolean;
+  verdict?: StructuredVerdict;
 };
 
 export type ValidationError = {

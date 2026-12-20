@@ -3,11 +3,15 @@
 import { captureEvidence } from "../protocol/evidence";
 import { recordApproval } from "../protocol/approvals";
 import { createAttestation } from "../protocol/attestation";
+import { writeEvidenceBundle } from "../protocol/bundle";
+import { recordCanary } from "../protocol/canary";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
 import { readRunStatus, type RunStatus } from "../protocol/status";
+import { discoverRunPath, evaluateStopHook } from "../protocol/stop-hook";
+import { scanTripwires } from "../protocol/tripwires";
 import type { RunState, ValidationResult } from "../protocol/types";
 import { validateCompletion } from "../protocol/validate-run";
-import { computeWorkspaceFingerprint } from "../protocol/workspace-fingerprint";
+import { computeWorkspaceFingerprint, findWorkspaceRoot } from "../protocol/workspace-fingerprint";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -19,7 +23,10 @@ const USAGE = `usage:
   eh transition <run-path> <target> [--reason <text>]
   eh summary <run-path>
   eh attest <run-path> [output-path]
-  eh ci <run-path> [output-directory]`;
+  eh ci [run-path] [output-directory]
+  eh canary <run-path> --file <path> --find <text> --replace <text> -- <command> [args...]
+  eh tripwires [run-path]
+  eh stop-hook [run-path]`;
 
 class UsageError extends Error {}
 
@@ -50,6 +57,15 @@ export async function main(args: string[]): Promise<number> {
     if (command === "ci") {
       return ciCommand(rest);
     }
+    if (command === "canary") {
+      return await canaryCommand(rest);
+    }
+    if (command === "tripwires") {
+      return tripwiresCommand(rest);
+    }
+    if (command === "stop-hook") {
+      return stopHookCommand(rest);
+    }
 
     throw new UsageError(USAGE);
   } catch (error) {
@@ -75,10 +91,11 @@ async function evidenceCommand(args: string[]): Promise<number> {
     criterionId,
     command: args.slice(separator + 1),
   });
+  const verdict = evidence.verdict ? ` verdict=${evidence.verdict.kind}:${evidence.verdict.ok ? "pass" : "fail"}` : "";
   console.log(
-    `${evidence.evidenceId}: ${criterionId} exited ${evidence.exitCode} (${evidence.durationMs}ms)`,
+    `${evidence.evidenceId}: ${criterionId} exited ${evidence.exitCode} (${evidence.durationMs}ms)${verdict}`,
   );
-  return evidence.exitCode;
+  return evidence.verdict && !evidence.verdict.ok ? 1 : evidence.exitCode;
 }
 
 function validateCommand(args: string[]): number {
@@ -87,9 +104,10 @@ function validateCommand(args: string[]): number {
     throw new UsageError(USAGE);
   }
 
-  const result = validateCompletion(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
-  });
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
+  writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
+  const result = validateCompletion(runPath, { workspaceFingerprint, workspaceRoot });
   if (!result.ok) {
     printErrors(result);
     return 1;
@@ -110,13 +128,15 @@ function transitionCommand(args: string[]): number {
     throw new UsageError(USAGE);
   }
 
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
   const result = target === "complete"
     ? transitionToComplete(runPath, {
-        workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+        workspaceFingerprint,
         ...(reason ? { reason } : {}),
       })
     : transitionTo(runPath, target, {
-        workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+        workspaceFingerprint,
         reason,
       });
   if (!result.ok || !result.event) {
@@ -196,21 +216,91 @@ function attestCommand(args: string[]): number {
 }
 
 function ciCommand(args: string[]): number {
-  const [runPath, outputDirectory] = args;
-  if (!runPath || args.length > 2) {
+  if (args.length > 2) {
     throw new UsageError(USAGE);
   }
+  const explicitRunPath = args[0] && looksLikeRunPath(args[0]) ? args[0] : undefined;
+  const runPath = resolveRunPath(explicitRunPath);
+  const outputDirectory = explicitRunPath ? args[1] : args[0];
   const directory = resolve(outputDirectory ?? join(runPath, "ci"));
   mkdirSync(directory, { recursive: true });
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
+  writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
   const status = getStatus(runPath);
-  const attestation = createAttestation(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
-  });
+  const attestation = createAttestation(runPath, { workspaceFingerprint });
   writeFileSync(join(directory, "summary.txt"), `${formatSummary(status)}\n`);
   writeFileSync(join(directory, "attestation.json"), `${JSON.stringify(attestation, null, 2)}\n`);
+  writeFileSync(join(directory, "bundle.json"), `${JSON.stringify({
+    workspaceFingerprint,
+    tripwires: scanTripwires(workspaceRoot),
+  }, null, 2)}\n`);
   console.log(formatSummary(status));
   console.log(`attestation: ${join(directory, "attestation.json")}`);
   return attestation.valid ? 0 : 1;
+}
+
+async function canaryCommand(args: string[]): Promise<number> {
+  const separator = args.indexOf("--");
+  if (separator < 1 || args.length < separator + 2) {
+    throw new UsageError(USAGE);
+  }
+  const runPath = args[0];
+  if (!runPath) {
+    throw new UsageError(USAGE);
+  }
+  const values = parseFlags(args.slice(1, separator), ["--file", "--find", "--replace"]);
+  const file = values.get("--file");
+  const find = values.get("--find");
+  const replace = values.get("--replace");
+  if (!file || !find || replace === undefined) {
+    throw new UsageError(USAGE);
+  }
+  const canary = await recordCanary({
+    runPath,
+    file,
+    find,
+    replace,
+    command: args.slice(separator + 1),
+  });
+  console.log(`canary recorded (${canary.canaryId})`);
+  return 0;
+}
+
+function tripwiresCommand(args: string[]): number {
+  if (args.length > 1) {
+    throw new UsageError(USAGE);
+  }
+  const start = args[0] ?? process.cwd();
+  const findings = scanTripwires(start);
+  console.log(JSON.stringify({ findings, escalated: findings.length > 0 }, null, 2));
+  return 0;
+}
+
+function stopHookCommand(args: string[]): number {
+  if (args.length > 1) {
+    throw new UsageError(USAGE);
+  }
+  const result = evaluateStopHook(process.cwd(), args[0]);
+  for (const message of result.messages) {
+    console.error(message);
+  }
+  return result.exitCode;
+}
+
+function resolveRunPath(candidate: string | undefined): string {
+  if (candidate && !candidate.startsWith("-") && looksLikeRunPath(candidate)) {
+    return candidate;
+  }
+  const discovered = discoverRunPath(process.cwd());
+  if (!discovered) {
+    throw new UsageError(USAGE);
+  }
+  return discovered;
+}
+
+function looksLikeRunPath(candidate: string): boolean {
+  return candidate.includes("/") || candidate.includes("\\") || candidate.startsWith(".");
 }
 
 function getStatus(runPath: string): RunStatus {
@@ -236,7 +326,7 @@ function parseFlags(flags: string[], allowed: string[]): Map<string, string> {
   for (let index = 0; index < flags.length; index += 2) {
     const flag = flags[index];
     const value = flags[index + 1];
-    if (!flag || !allowed.includes(flag) || !value || values.has(flag)) {
+    if (!flag || !allowed.includes(flag) || value === undefined || values.has(flag)) {
       throw new UsageError(USAGE);
     }
     values.set(flag, value);

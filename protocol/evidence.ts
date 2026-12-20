@@ -4,6 +4,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { readRun } from "./validate-run";
+import { parseStructuredVerdict } from "./verdicts";
 import { computeWorkspaceFingerprint, findWorkspaceRoot } from "./workspace-fingerprint";
 import type { EvidenceRecord } from "./types";
 
@@ -45,6 +46,13 @@ export async function captureEvidence(
   const evidenceId = randomUUID();
   const logPath = `logs/${evidenceId}.log`;
   const logSha256 = createHash("sha256").update(commandResult.log).digest("hex");
+  const output = commandResult.log.toString("utf8");
+  const verdict = parseStructuredVerdict({
+    executable,
+    args,
+    exitCode: commandResult.exitCode,
+    output,
+  });
   const evidence: EvidenceRecord = {
     schemaVersion: 1,
     evidenceId,
@@ -56,8 +64,9 @@ export async function captureEvidence(
     workspaceFingerprint,
     logPath,
     logSha256,
-    summary: commandResult.log.toString("utf8").trim().slice(0, 500),
+    summary: output.trim().slice(0, 500),
     truncated: commandResult.truncated,
+    ...(verdict ? { verdict } : {}),
   };
 
   mkdirSync(join(options.runPath, "logs"), { recursive: true });

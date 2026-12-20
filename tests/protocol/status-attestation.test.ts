@@ -8,7 +8,7 @@ import { createAttestation } from "../../protocol/attestation";
 import { readRunStatus } from "../../protocol/status";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { createGitWorkspace, recordPassingCanary } from "./support";
 
 async function createCompletedRun(): Promise<{ root: string; runPath: string }> {
   const root = createGitWorkspace("extremely-hardcore status ");
@@ -173,6 +173,9 @@ test.each([
       workspaceFingerprint: scenario === "stale approval" ? "previous-workspace" : workspaceFingerprint,
       reason: "Fixture review decision.",
     });
+  }
+  if (risk === "high") {
+    await recordPassingCanary(runPath);
   }
 
   const status = readRunStatus(runPath, { workspaceFingerprint });

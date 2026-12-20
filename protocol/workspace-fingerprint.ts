@@ -32,10 +32,18 @@ export function findWorkspaceRoot(startPath: string): string {
   return gitText(startPath, ["rev-parse", "--show-toplevel"]).trim();
 }
 
+export function tryFindWorkspaceRoot(startPath: string): string | undefined {
+  try {
+    return findWorkspaceRoot(startPath);
+  } catch {
+    return undefined;
+  }
+}
+
 function gitText(cwd: string, args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8" });
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 function gitBuffer(cwd: string, args: string[]): Buffer {
-  return execFileSync("git", args, { cwd, encoding: "buffer" });
+  return execFileSync("git", args, { cwd, encoding: "buffer", stdio: ["ignore", "pipe", "pipe"] });
 }

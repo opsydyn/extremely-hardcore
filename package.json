@@ -4,6 +4,15 @@
   "private": true,
   "description": "architecture-first skills for coding agents",
   "type": "module",
+  "bin": {
+    "eh": "./scripts/eh.ts"
+  },
+  "exports": {
+    ".": "./protocol/index.ts",
+    "./cli": "./scripts/eh.ts",
+    "./stop-hook": "./scripts/stop-hook.ts",
+    "./package.json": "./package.json"
+  },
   "pi": {
     "skills": ["./skills"]
   },
@@ -12,6 +21,8 @@
     "check": "bun run validate",
     "test": "bun test ./scripts/validate.test.ts ./tests/protocol ./tests/evaluation",
     "eh": "bun scripts/eh.ts",
+    "eh:ci": "bun scripts/eh.ts ci",
+    "eh:stop-hook": "bun scripts/stop-hook.ts",
     "evaluate": "bun scripts/evaluate.ts",
     "evaluate:review": "bun scripts/evaluate-review.ts",
     "evaluate:action-fixture": "bun scripts/evaluate-action-fixture.ts",

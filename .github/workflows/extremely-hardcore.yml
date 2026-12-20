@@ -18,6 +18,7 @@ jobs:
           bun-version: latest
       - run: bun install --frozen-lockfile
       - run: bun run eh ci "${{ inputs.run_path }}" eh-artifacts
+      - run: bun run eh stop-hook "${{ inputs.run_path }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,17 @@
+$schema: "https://moonrepo.dev/schemas/project.json"
+
+language: "typescript"
+stack: "systems"
+
+tasks:
+  validate:
+    command: "bun run validate"
+  test:
+    command: "bun run test"
+  typecheck:
+    command: "bunx tsc --noEmit"
+  check:
+    deps:
+      - validate
+      - test
+      - typecheck

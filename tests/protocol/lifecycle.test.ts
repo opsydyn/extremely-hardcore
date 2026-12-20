@@ -6,7 +6,7 @@ import { recordApproval } from "../../protocol/approvals";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import type { RunDefinition } from "../../protocol/types";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { createGitWorkspace, recordPassingCanary } from "./support";
 
 function createRun(risk: RunDefinition["risk"]): { root: string; runPath: string } {
   const root = createGitWorkspace("extremely-hardcore lifecycle ");
@@ -75,6 +75,7 @@ test("requires a fresh approval before a high-risk run can complete", async () =
     workspaceFingerprint: fingerprint,
     reason: "high-risk change reviewed",
   });
+  await recordPassingCanary(runPath);
   const completed = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
   expect(completed.ok).toBe(true);
 });

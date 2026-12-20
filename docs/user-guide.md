@@ -259,6 +259,7 @@ bun run eh transition "$RUN_PATH" complete
 bun run eh summary "$RUN_PATH"
 bun run eh attest "$RUN_PATH" /tmp/extremely-hardcore-user-guide-attestation.json
 bun run eh ci "$RUN_PATH" /tmp/extremely-hardcore-user-guide-ci
+bun run eh stop-hook "$RUN_PATH"
 ```
 
 What these commands demonstrate:
@@ -273,9 +274,10 @@ What these commands demonstrate:
 
 For a real change, create a new run definition with criteria that describe that change. Do not reuse the example descriptions as a substitute for project-specific acceptance criteria. Capture all evidence after the final workspace changes; otherwise validation will report `evidence.stale`.
 
-For a high-risk run, record a human approval against the current workspace before completing:
+For a high-risk run, record a negative-control canary and a human approval against the current workspace before completing:
 
 ```bash
+bun run eh canary "$RUN_PATH" --file <path> --find <text> --replace <text> -- <command>
 bun run eh approve "$RUN_PATH" \
   --approver "your-name" \
   --decision approved \

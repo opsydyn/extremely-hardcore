@@ -199,7 +199,7 @@ The `agents/` directory contains optional role prompts for focused review work:
 
 ## Policies
 
-The `policies/` directory defines the house rules:
+The `policies/` directory defines the house rules. `AGENTS.md` points agents at these files:
 
 - `scope-policy.md`: do not expand the task silently.
 - `command-policy.md`: prefer read-only commands and record meaningful commands.
@@ -286,10 +286,12 @@ The provider-neutral adapter surface now includes the shared runner and experime
 
 ### CI Attestation
 
-The local delivery command writes `summary.txt` and `attestation.json`, and exits non-zero unless the run is valid and complete:
+The local delivery command writes `summary.txt`, `attestation.json`, and `bundle.json`, and exits non-zero unless the run is valid and complete. `eh evidence` stores structured verdicts for Moon, Rat Stack, Spock, and mutation commands. High-risk runs also need `eh canary`. Agents can call `eh stop-hook`, which exits 2 when proof is missing, stale, or failing.
 
 ```bash
 bun run eh ci <run-path> <output-directory>
+bun run eh canary <run-path> --file <path> --find <text> --replace <text> -- <command>
+bun run eh stop-hook <run-path>
 ```
 
 See [the reference workflow](.github/workflows/extremely-hardcore.yml) and the [compatibility policy](docs/COMPATIBILITY.md). Attestations provide local traceability, not cryptographic trust.
