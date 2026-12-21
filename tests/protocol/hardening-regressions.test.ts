@@ -668,6 +668,95 @@ describe("B2 baseline approver keys", () => {
     }
   });
 
+  test("Scenario A: rejects a key swap committed before eh init", async () => {
+    const root = workspace("hardening preinit key swap ");
+    mkdirSync(join(root, ".github"), { recursive: true });
+    installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "trusted baseline key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
+    const agent = installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "agent key swap"], { cwd: root });
+
+    const runPath = writeRun(root, "preinit-swap", { risk: "high" });
+    expect(Bun.spawnSync(["bun", CLI_PATH, "init", runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(0);
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed after pre-init key swap",
+    });
+
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
+    forceComplete(runPath, fingerprint);
+    expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
+  });
+
+  test("Scenario B: rejects a forged run.baselineRef after a key swap", async () => {
+    const root = workspace("hardening forged baseline ");
+    mkdirSync(join(root, ".github"), { recursive: true });
+    installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "trusted baseline key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+
+    const runPath = writeRun(root, "forged-baseline", { risk: "high" });
+    expect(Bun.spawnSync(["bun", CLI_PATH, "init", runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(0);
+    execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
+    const agent = installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "agent key swap"], { cwd: root });
+    const swapSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const run = JSON.parse(readFileSync(join(runPath, "run.json"), "utf8")) as { baselineRef?: string };
+    run.baselineRef = swapSha;
+    writeFileSync(join(runPath, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
+
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed after forged baselineRef",
+    });
+
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
+    forceComplete(runPath, fingerprint);
+    expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
+  });
+
   test("accepts a signature from an unmodified baseline key", async () => {
     const root = workspace("hardening baseline key ");
     const approver = installTestApprover(root);

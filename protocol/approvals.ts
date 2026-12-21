@@ -3,7 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "./schema-version";
-import { resolveBaseline } from "./tripwires";
+import { resolveTrustedApproverBaseline } from "./tripwires";
 import type { ApprovalDecision, ApprovalRecord, CanaryRecord, EvidenceRecord, RunDefinition } from "./types";
 
 export type RecordApprovalOptions = {
@@ -99,7 +99,7 @@ export function verifyApprovalSignature(
   approval: ApprovalRecord,
   workspaceRoot?: string,
   extraKeys: string[] = [],
-  baselineRef?: string,
+  _baselineRef?: string,
 ): boolean {
   if (!approval.signature) {
     return false;
@@ -110,7 +110,7 @@ export function verifyApprovalSignature(
     timestamp: approval.at,
     workspaceFingerprint: approval.workspaceFingerprint,
   });
-  return loadApproverPublicKeys(workspaceRoot, extraKeys, baselineRef).some((publicKey) => {
+  return loadApproverPublicKeys(workspaceRoot, extraKeys).some((publicKey) => {
     try {
       return verify(null, Buffer.from(payload), publicKey, Buffer.from(approval.signature ?? "", "base64"));
     } catch {
@@ -124,7 +124,7 @@ const APPROVER_KEY_PATHS = ["approvers.pub", ".github/approvers.pub"];
 export function loadApproverPublicKeys(
   workspaceRoot?: string,
   extraKeys: string[] = [],
-  baselineRef?: string,
+  _baselineRef?: string,
 ): string[] {
   const keys: string[] = [...extraKeys];
   if (envPublicKeysAllowed()) {
@@ -138,7 +138,7 @@ export function loadApproverPublicKeys(
     }
   }
   if (workspaceRoot) {
-    const baseline = resolveBaseline(workspaceRoot, baselineRef);
+    const baseline = resolveTrustedApproverBaseline(workspaceRoot);
     for (const relativePath of APPROVER_KEY_PATHS) {
       const content = readBaselineFile(workspaceRoot, baseline, relativePath);
       if (content) {
@@ -149,8 +149,8 @@ export function loadApproverPublicKeys(
   return keys.flatMap(splitPublicKeys);
 }
 
-export function approverKeyFilesModified(workspaceRoot: string, baselineRef?: string): boolean {
-  const baseline = resolveBaseline(workspaceRoot, baselineRef);
+export function approverKeyFilesModified(workspaceRoot: string, _baselineRef?: string): boolean {
+  const baseline = resolveTrustedApproverBaseline(workspaceRoot);
   const pathspec = APPROVER_KEY_PATHS;
   const changed = [
     gitOutput(workspaceRoot, ["diff", "--name-only", baseline, "--", ...pathspec]),

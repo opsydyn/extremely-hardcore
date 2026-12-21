@@ -212,8 +212,8 @@ export function validateCompletion(
     const githubApproved = options.githubReview?.ok === true;
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
-    const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? [], run.baselineRef);
-    const keyFilesModified = Boolean(workspaceRoot && approverKeyFilesModified(workspaceRoot, run.baselineRef));
+    const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? []);
+    const keyFilesModified = Boolean(workspaceRoot && approverKeyFilesModified(workspaceRoot));
     if (!approval && !githubApproved) {
       errors.push({
         code: "approval.required",
@@ -239,7 +239,7 @@ export function validateCompletion(
         code: "approval.missing-key",
         message: "high-risk completion requires a trusted approver public key or verified GitHub review",
       });
-    } else if (approval && !verifyApprovalSignature(runPath, approval, workspaceRoot, options.approverPublicKeys ?? [], run.baselineRef) && !githubApproved) {
+    } else if (approval && !verifyApprovalSignature(runPath, approval, workspaceRoot, options.approverPublicKeys ?? []) && !githubApproved) {
       errors.push({
         code: approval.signature ? "approval.invalid-signature" : "approval.unsigned",
         message: `${approval.approvalId} high-risk approval is unsigned or does not match the authorised public key`,

@@ -145,6 +145,14 @@ export function resolveBaseline(root: string, baselineRef?: string): string {
       return candidate;
     }
   }
+  return resolveTrustedApproverBaseline(root);
+}
+
+export function resolveTrustedApproverBaseline(root: string): string {
+  const githubBase = process.env.GITHUB_BASE_SHA?.trim();
+  if (githubBase && commitExists(root, githubBase)) {
+    return githubBase;
+  }
   for (const candidate of ["origin/main", "main"]) {
     try {
       return gitText(root, ["merge-base", "HEAD", candidate]).trim();

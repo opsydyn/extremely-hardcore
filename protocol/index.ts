@@ -10,7 +10,7 @@ export { classifyRisk } from "./risk";
 export { readRunStatus } from "./status";
 export { evaluateStopHook, discoverRunPath, confineRunPath } from "./stop-hook";
 export { transitionTo, transitionToComplete } from "./transition";
-export { scanTripwires, resolveBaseline } from "./tripwires";
+export { scanTripwires, resolveBaseline, resolveTrustedApproverBaseline } from "./tripwires";
 export { readRun, validateCompletion } from "./validate-run";
 export { parseStructuredVerdict } from "./verdicts";
 export { computeWorkspaceFingerprint, findWorkspaceRoot } from "./workspace-fingerprint";
