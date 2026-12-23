@@ -3,7 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "./schema-version";
-import { resolveTrustedApproverBaseline } from "./tripwires";
+import { loadTrustedApproverKeySnapshot } from "./github-approver-keys";
 import type { ApprovalDecision, ApprovalRecord, CanaryRecord, EvidenceRecord, RunDefinition } from "./types";
 
 export type RecordApprovalOptions = {
@@ -138,39 +138,32 @@ export function loadApproverPublicKeys(
     }
   }
   if (workspaceRoot) {
-    const baseline = resolveTrustedApproverBaseline(workspaceRoot);
-    if (baseline) {
-      for (const relativePath of APPROVER_KEY_PATHS) {
-        const content = readBaselineFile(workspaceRoot, baseline, relativePath);
-        if (content) {
-          keys.push(content);
-        }
-      }
+    const snapshot = loadTrustedApproverKeySnapshot(workspaceRoot);
+    if (snapshot) {
+      keys.push(...snapshot.keys);
     }
   }
   return keys.flatMap(splitPublicKeys);
 }
 
 export function trustedApproverBaselineAvailable(workspaceRoot: string): boolean {
-  return resolveTrustedApproverBaseline(workspaceRoot) !== undefined;
+  return loadTrustedApproverKeySnapshot(workspaceRoot) !== undefined;
 }
 
 export function approverKeyFilesModified(workspaceRoot: string, _baselineRef?: string): boolean {
-  const baseline = resolveTrustedApproverBaseline(workspaceRoot);
-  if (!baseline) {
+  const snapshot = loadTrustedApproverKeySnapshot(workspaceRoot);
+  if (!snapshot) {
     return false;
   }
-  const pathspec = APPROVER_KEY_PATHS;
-  const changed = [
-    gitOutput(workspaceRoot, ["diff", "--name-only", baseline, "--", ...pathspec]),
-    gitOutput(workspaceRoot, ["diff", "--cached", "--name-only", baseline, "--", ...pathspec]),
-    gitOutput(workspaceRoot, ["ls-files", "--others", "--exclude-standard", "--", ...pathspec]),
-  ]
-    .join("\n")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return changed.length > 0;
+  for (const relativePath of APPROVER_KEY_PATHS) {
+    const trusted = snapshot.files[relativePath];
+    const absolute = join(workspaceRoot, relativePath);
+    const local = existsSync(absolute) ? readFileSync(absolute, "utf8") : undefined;
+    if ((trusted ?? "") !== (local ?? "")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function envPublicKeysAllowed(): boolean {

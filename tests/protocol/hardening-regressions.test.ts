@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordApproval } from "../../protocol/approvals";
@@ -13,7 +13,7 @@ import { scanTripwires } from "../../protocol/tripwires";
 import { transitionToComplete } from "../../protocol/transition";
 import { validateCompletion } from "../../protocol/validate-run";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace, installTestApprover, publishOriginMain, recordSignedTestApproval } from "./support";
+import { clearTrustedTestKeys, createGitWorkspace, installTestApprover, publishOriginMain, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 const HOOK_PATH = join(import.meta.dir, "..", "..", "scripts", "stop-hook.ts");
@@ -853,6 +853,57 @@ describe("B2 baseline approver keys", () => {
     const { root, runPath } = await swappedFeatureRun("hardening move local main ", false);
     execFileSync("git", ["branch", "-f", "main", "HEAD"], { cwd: root });
     expectBaselineMoveRejected(root, runPath);
+  });
+
+  test("rejects spoofed GITHUB_ACTIONS with GITHUB_BASE_SHA at the key-swap commit", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening spoof actions ", true);
+    clearTrustedTestKeys();
+    const swapSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const previousActions = process.env.GITHUB_ACTIONS;
+    const previousBase = process.env.GITHUB_BASE_SHA;
+    process.env.GITHUB_ACTIONS = "true";
+    process.env.GITHUB_BASE_SHA = swapSha;
+    try {
+      expectBaselineMoveRejected(root, runPath, { GITHUB_ACTIONS: "true", GITHUB_BASE_SHA: swapSha });
+    } finally {
+      if (previousActions === undefined) {
+        delete process.env.GITHUB_ACTIONS;
+      } else {
+        process.env.GITHUB_ACTIONS = previousActions;
+      }
+      if (previousBase === undefined) {
+        delete process.env.GITHUB_BASE_SHA;
+      } else {
+        process.env.GITHUB_BASE_SHA = previousBase;
+      }
+    }
+  });
+
+  test("rejects retargeting origin to a bare repo whose main is the key-swap commit", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening set url origin ", true);
+    clearTrustedTestKeys();
+    const fake = mkdtempSync(join(tmpdir(), "eh-fake-origin-"));
+    roots.push(fake);
+    execFileSync("git", ["init", "-q", "--bare"], { cwd: fake });
+    execFileSync("git", ["remote", "set-url", "origin", fake], { cwd: root });
+    execFileSync("git", ["push", "-q", "origin", "HEAD:main"], { cwd: root });
+    expectBaselineMoveRejected(root, runPath);
+  });
+
+  test("rejects an insteadOf rewrite that makes origin report the key-swap commit", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening insteadof origin ", true);
+    clearTrustedTestKeys();
+    const realUrl = execFileSync("git", ["config", "--local", "--get", "remote.origin.url"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const fake = mkdtempSync(join(tmpdir(), "eh-insteadof-origin-"));
+    roots.push(fake);
+    execFileSync("git", ["init", "-q", "--bare"], { cwd: fake });
+    execFileSync("git", ["push", "-q", fake, "HEAD:main"], { cwd: root });
+    execFileSync("git", ["config", "--local", `url.${fake}.insteadOf`, realUrl], { cwd: root });
+    expectBaselineMoveRejected(root, runPath);
+    execFileSync("git", ["config", "--local", "--unset", `url.${fake}.insteadOf`], { cwd: root });
   });
 
   test("accepts a signature from an unmodified baseline key", async () => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals";
+import { setTrustedApproverKeySnapshot } from "../protocol/github-approver-keys";
 import { recordCanary } from "../protocol/canary";
 import { captureEvidence } from "../protocol/evidence";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
@@ -160,6 +161,8 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     execFileSync("git", ["init", "-q", "--bare"], { cwd: remote });
     execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
     execFileSync("git", ["push", "-q", "origin", "main"], { cwd: root });
+    const publicPem = readFileSync(join(root, "approvers.pub"), "utf8");
+    setTrustedApproverKeySnapshot({ keys: [publicPem], files: { "approvers.pub": publicPem } });
     const canaryCommand = [
       "bun",
       "-e",

@@ -233,7 +233,7 @@ export function validateCompletion(
     } else if (!githubApproved && !baselineAvailable && (options.approverPublicKeys ?? []).length === 0) {
       errors.push({
         code: "approval.baseline-untrusted",
-        message: "high-risk approval requires a trusted baseline from GitHub Actions or origin/main",
+        message: "high-risk approval requires approver keys from the GitHub default branch",
       });
     } else if (!githubApproved && keyFilesModified) {
       errors.push({

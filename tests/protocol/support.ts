@@ -4,10 +4,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalApprovalPayload, recordApproval } from "../../protocol/approvals";
+import { setTrustedApproverKeySnapshot } from "../../protocol/github-approver-keys";
+import { readFileSync } from "node:fs";
 import { recordCanary } from "../../protocol/canary";
 import type { ApprovalDecision } from "../../protocol/types";
 
 export function createGitWorkspace(prefix: string): string {
+  clearTrustedTestKeys();
   const root = mkdtempSync(join(tmpdir(), prefix));
   execFileSync("git", ["init", "-q"], { cwd: root });
   execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
@@ -54,6 +57,27 @@ export function publishOriginMain(root: string): void {
   }
   execFileSync("git", ["push", "-q", "origin", "main"], { cwd: root });
   execFileSync("git", ["fetch", "-q", "origin"], { cwd: root });
+  freezeTrustedTestKeys(root);
+}
+
+export function freezeTrustedTestKeys(root: string): void {
+  const files: Record<string, string> = {};
+  const keys: string[] = [];
+  for (const relativePath of ["approvers.pub", ".github/approvers.pub"]) {
+    const absolute = join(root, relativePath);
+    try {
+      const content = readFileSync(absolute, "utf8");
+      files[relativePath] = content;
+      keys.push(content);
+    } catch {
+      // The trusted snapshot only includes key files that exist at freeze time.
+    }
+  }
+  setTrustedApproverKeySnapshot({ keys, files });
+}
+
+export function clearTrustedTestKeys(): void {
+  setTrustedApproverKeySnapshot(undefined);
 }
 
 export function recordSignedTestApproval(

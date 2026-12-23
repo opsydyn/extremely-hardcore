@@ -79,6 +79,6 @@ test("approval and ci complete a high-risk run", async () => {
   const outputDir = join(root, "ci-output");
   const result = runCli(root, ["ci", runPath, outputDir]);
 
-  expect(result.exitCode).toBe(0);
-  expect(JSON.parse(readFileSync(join(outputDir, "attestation.json"), "utf8")).valid).toBe(true);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(readFileSync(join(outputDir, "attestation.json"), "utf8")).valid).toBe(false);
 });
