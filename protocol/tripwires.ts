@@ -145,14 +145,6 @@ export function resolveBaseline(root: string, baselineRef?: string): string {
       return candidate;
     }
   }
-  return resolveTrustedApproverBaseline(root);
-}
-
-export function resolveTrustedApproverBaseline(root: string): string {
-  const githubBase = process.env.GITHUB_BASE_SHA?.trim();
-  if (githubBase && commitExists(root, githubBase)) {
-    return githubBase;
-  }
   for (const candidate of ["origin/main", "main"]) {
     try {
       return gitText(root, ["merge-base", "HEAD", candidate]).trim();
@@ -169,6 +161,30 @@ export function resolveTrustedApproverBaseline(root: string): string {
     // Fall through to the empty tree when the repository has no commits.
   }
   return EMPTY_TREE;
+}
+
+export function resolveTrustedApproverBaseline(root: string): string | undefined {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    const githubBase = process.env.GITHUB_BASE_SHA?.trim();
+    if (githubBase && commitExists(root, githubBase)) {
+      return githubBase;
+    }
+  }
+  const remoteMain = readRemoteMainSha(root);
+  if (remoteMain && commitExists(root, remoteMain)) {
+    return remoteMain;
+  }
+  return undefined;
+}
+
+function readRemoteMainSha(root: string): string | undefined {
+  try {
+    const output = gitText(root, ["ls-remote", "origin", "refs/heads/main"]).trim();
+    const sha = output.split(/\s+/)[0];
+    return sha && /^[0-9a-f]{40}$/i.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 type NameStatusChange = {

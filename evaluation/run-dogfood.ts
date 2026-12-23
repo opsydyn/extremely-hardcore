@@ -156,6 +156,10 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     execFileSync("git", ["add", "approvers.pub"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "baseline approver key"], { cwd: root });
     execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    const remote = mkdtempSync(join(tmpdir(), "dogfood-origin-"));
+    execFileSync("git", ["init", "-q", "--bare"], { cwd: remote });
+    execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
+    execFileSync("git", ["push", "-q", "origin", "main"], { cwd: root });
     const canaryCommand = [
       "bun",
       "-e",

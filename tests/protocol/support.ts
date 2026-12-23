@@ -42,6 +42,18 @@ export function commitTestApprover(root: string, relativePath = "approvers.pub")
   execFileSync("git", ["add", relativePath], { cwd: root });
   execFileSync("git", ["commit", "-qm", "baseline approver key"], { cwd: root });
   execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+  publishOriginMain(root);
+}
+
+export function publishOriginMain(root: string): void {
+  const remotes = execFileSync("git", ["remote"], { cwd: root, encoding: "utf8" }).trim();
+  if (!remotes.split("\n").includes("origin")) {
+    const remote = mkdtempSync(join(tmpdir(), "eh-origin-"));
+    execFileSync("git", ["init", "-q", "--bare"], { cwd: remote });
+    execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
+  }
+  execFileSync("git", ["push", "-q", "origin", "main"], { cwd: root });
+  execFileSync("git", ["fetch", "-q", "origin"], { cwd: root });
 }
 
 export function recordSignedTestApproval(

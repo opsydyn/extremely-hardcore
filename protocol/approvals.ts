@@ -139,18 +139,27 @@ export function loadApproverPublicKeys(
   }
   if (workspaceRoot) {
     const baseline = resolveTrustedApproverBaseline(workspaceRoot);
-    for (const relativePath of APPROVER_KEY_PATHS) {
-      const content = readBaselineFile(workspaceRoot, baseline, relativePath);
-      if (content) {
-        keys.push(content);
+    if (baseline) {
+      for (const relativePath of APPROVER_KEY_PATHS) {
+        const content = readBaselineFile(workspaceRoot, baseline, relativePath);
+        if (content) {
+          keys.push(content);
+        }
       }
     }
   }
   return keys.flatMap(splitPublicKeys);
 }
 
+export function trustedApproverBaselineAvailable(workspaceRoot: string): boolean {
+  return resolveTrustedApproverBaseline(workspaceRoot) !== undefined;
+}
+
 export function approverKeyFilesModified(workspaceRoot: string, _baselineRef?: string): boolean {
   const baseline = resolveTrustedApproverBaseline(workspaceRoot);
+  if (!baseline) {
+    return false;
+  }
   const pathspec = APPROVER_KEY_PATHS;
   const changed = [
     gitOutput(workspaceRoot, ["diff", "--name-only", baseline, "--", ...pathspec]),

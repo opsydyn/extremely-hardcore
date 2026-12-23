@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import { approverKeyFilesModified, loadApproverPublicKeys, readApprovals, verifyApprovalSignature } from "./approvals";
+import { approverKeyFilesModified, loadApproverPublicKeys, readApprovals, trustedApproverBaselineAvailable, verifyApprovalSignature } from "./approvals";
 import { validateCanary } from "./canary";
 import { effectiveRisk } from "./gate";
 import type { GithubReviewBinding } from "./github-review";
@@ -213,6 +213,7 @@ export function validateCompletion(
     const approvals = readApprovals(runPath);
     const approval = approvals.at(-1);
     const publicKeys = loadApproverPublicKeys(workspaceRoot, options.approverPublicKeys ?? []);
+    const baselineAvailable = Boolean(workspaceRoot && trustedApproverBaselineAvailable(workspaceRoot));
     const keyFilesModified = Boolean(workspaceRoot && approverKeyFilesModified(workspaceRoot));
     if (!approval && !githubApproved) {
       errors.push({
@@ -228,6 +229,11 @@ export function validateCompletion(
       errors.push({
         code: "approval.rejected",
         message: `${approval.approvalId} approval was rejected`,
+      });
+    } else if (!githubApproved && !baselineAvailable && (options.approverPublicKeys ?? []).length === 0) {
+      errors.push({
+        code: "approval.baseline-untrusted",
+        message: "high-risk approval requires a trusted baseline from GitHub Actions or origin/main",
       });
     } else if (!githubApproved && keyFilesModified) {
       errors.push({

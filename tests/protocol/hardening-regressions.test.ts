@@ -13,7 +13,7 @@ import { scanTripwires } from "../../protocol/tripwires";
 import { transitionToComplete } from "../../protocol/transition";
 import { validateCompletion } from "../../protocol/validate-run";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace, installTestApprover, recordSignedTestApproval } from "./support";
+import { createGitWorkspace, installTestApprover, publishOriginMain, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 const HOOK_PATH = join(import.meta.dir, "..", "..", "scripts", "stop-hook.ts");
@@ -530,6 +530,7 @@ describe("B2 baseline approver keys", () => {
     execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "baseline key"], { cwd: root });
     execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    publishOriginMain(root);
 
     const runPath = await prepareHighRisk(root, "key-swap");
     const agent = installTestApprover(root, ".github/approvers.pub");
@@ -675,6 +676,7 @@ describe("B2 baseline approver keys", () => {
     execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "trusted baseline key"], { cwd: root });
     execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    publishOriginMain(root);
     execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
     const agent = installTestApprover(root, ".github/approvers.pub");
     execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
@@ -717,6 +719,7 @@ describe("B2 baseline approver keys", () => {
     execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "trusted baseline key"], { cwd: root });
     execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    publishOriginMain(root);
 
     const runPath = writeRun(root, "forged-baseline", { risk: "high" });
     expect(Bun.spawnSync(["bun", CLI_PATH, "init", runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(0);
@@ -757,12 +760,108 @@ describe("B2 baseline approver keys", () => {
     expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
   });
 
+  async function swappedFeatureRun(prefix: string, withOrigin: boolean): Promise<{
+    root: string;
+    runPath: string;
+    agent: ReturnType<typeof installTestApprover>;
+  }> {
+    const root = workspace(prefix);
+    mkdirSync(join(root, ".github"), { recursive: true });
+    installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "trusted baseline key"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    if (withOrigin) {
+      publishOriginMain(root);
+    }
+    execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
+    const agent = installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "agent key swap"], { cwd: root });
+    const runPath = writeRun(root, prefix.trim(), { risk: "high" });
+    writeFileSync(join(root, "guard.ts"), "export const allowed = true;\n");
+    await captureEvidence({ runPath, criterionId: "checks-pass", command });
+    await recordCanary({
+      runPath,
+      file: "guard.ts",
+      find: "true",
+      replace: "false",
+      command,
+    });
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed after moving the trusted baseline",
+    });
+    return { root, runPath, agent };
+  }
+
+  function expectBaselineMoveRejected(root: string, runPath: string, env: Record<string, string> = {}): void {
+    const fingerprint = computeWorkspaceFingerprint(root);
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+    });
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.map(({ code }) => code).some((code) =>
+      code === "approval.key-file-modified" || code === "approval.baseline-untrusted"
+    )).toBe(true);
+    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
+    forceComplete(runPath, fingerprint);
+    const hook = Bun.spawnSync(["bun", HOOK_PATH, runPath], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CI: "", GITHUB_ACTIONS: "", GITHUB_BASE_SHA: "", ...env },
+    });
+    expect(hook.exitCode).toBe(2);
+  }
+
+  test("rejects a local GITHUB_BASE_SHA override of the key-swap commit", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening env base sha ", true);
+    const swapSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const previous = process.env.GITHUB_BASE_SHA;
+    const previousActions = process.env.GITHUB_ACTIONS;
+    process.env.GITHUB_BASE_SHA = swapSha;
+    delete process.env.GITHUB_ACTIONS;
+    try {
+      expectBaselineMoveRejected(root, runPath, { GITHUB_BASE_SHA: swapSha });
+    } finally {
+      if (previous === undefined) {
+        delete process.env.GITHUB_BASE_SHA;
+      } else {
+        process.env.GITHUB_BASE_SHA = previous;
+      }
+      if (previousActions === undefined) {
+        delete process.env.GITHUB_ACTIONS;
+      } else {
+        process.env.GITHUB_ACTIONS = previousActions;
+      }
+    }
+  });
+
+  test("rejects moving local origin/main and main to the key-swap commit", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening move origin main ", true);
+    execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: root });
+    execFileSync("git", ["branch", "-f", "main", "HEAD"], { cwd: root });
+    expectBaselineMoveRejected(root, runPath);
+  });
+
+  test("rejects moving local main to the key-swap commit when no origin exists", async () => {
+    const { root, runPath } = await swappedFeatureRun("hardening move local main ", false);
+    execFileSync("git", ["branch", "-f", "main", "HEAD"], { cwd: root });
+    expectBaselineMoveRejected(root, runPath);
+  });
+
   test("accepts a signature from an unmodified baseline key", async () => {
     const root = workspace("hardening baseline key ");
     const approver = installTestApprover(root);
     execFileSync("git", ["add", "approvers.pub"], { cwd: root });
     execFileSync("git", ["commit", "-qm", "baseline key"], { cwd: root });
     execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    publishOriginMain(root);
     const runPath = await prepareHighRisk(root, "baseline-key");
     const fingerprint = computeWorkspaceFingerprint(root);
     recordSignedTestApproval(runPath, approver, {

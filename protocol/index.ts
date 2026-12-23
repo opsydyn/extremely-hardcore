@@ -1,4 +1,4 @@
-export { recordApproval, readApprovals, canonicalApprovalPayload, verifyApprovalSignature, loadApproverPublicKeys, approverKeyFilesModified } from "./approvals";
+export { recordApproval, readApprovals, canonicalApprovalPayload, verifyApprovalSignature, loadApproverPublicKeys, approverKeyFilesModified, trustedApproverBaselineAvailable } from "./approvals";
 export { verifyGithubApprovingReview, loadGithubPullReviews, loadGithubReviewBinding, resolveGithubHeadSha } from "./github-review";
 export { initRun } from "./init-run";
 export { createAttestation } from "./attestation";
