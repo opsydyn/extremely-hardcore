@@ -7,16 +7,7 @@ export type TrustedApproverKeySnapshot = {
 
 const KEY_PATHS = ["approvers.pub", ".github/approvers.pub"];
 
-let testSnapshot: TrustedApproverKeySnapshot | undefined;
-
-export function setTrustedApproverKeySnapshot(snapshot: TrustedApproverKeySnapshot | undefined): void {
-  testSnapshot = snapshot;
-}
-
 export function loadTrustedApproverKeySnapshot(workspaceRoot: string): TrustedApproverKeySnapshot | undefined {
-  if (testSnapshot) {
-    return testSnapshot;
-  }
   const repository = githubRepositoryFromOrigin(workspaceRoot);
   if (!repository) {
     return undefined;

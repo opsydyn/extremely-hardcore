@@ -115,6 +115,7 @@ describe("negative-control canary", () => {
     const valid = validateCompletion(runPath, {
       workspaceFingerprint: computeWorkspaceFingerprint(root),
       workspaceRoot: root,
+      approverPublicKeys: [approver.publicPem],
     });
     expect(valid.ok).toBe(true);
   });

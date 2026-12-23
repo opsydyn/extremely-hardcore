@@ -76,7 +76,11 @@ test("requires a fresh approval before a high-risk run can complete", async () =
     workspaceFingerprint: fingerprint,
     reason: "high-risk change reviewed",
   });
-  const completed = transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root });
+  const completed = transitionToComplete(runPath, {
+    workspaceFingerprint: fingerprint,
+    workspaceRoot: root,
+    approverPublicKeys: [approver.publicPem],
+  });
   expect(completed.ok).toBe(true);
 });
 

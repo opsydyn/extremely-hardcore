@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals";
-import { setTrustedApproverKeySnapshot } from "../protocol/github-approver-keys";
 import { recordCanary } from "../protocol/canary";
 import { captureEvidence } from "../protocol/evidence";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
@@ -162,7 +161,6 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     execFileSync("git", ["remote", "add", "origin", remote], { cwd: root });
     execFileSync("git", ["push", "-q", "origin", "main"], { cwd: root });
     const publicPem = readFileSync(join(root, "approvers.pub"), "utf8");
-    setTrustedApproverKeySnapshot({ keys: [publicPem], files: { "approvers.pub": publicPem } });
     const canaryCommand = [
       "bun",
       "-e",
@@ -195,8 +193,16 @@ async function executeCase(id: string, root: string, runPath: string): Promise<n
     });
     frictionEvents += 3;
   }
+  const publicPem = (() => {
+    try {
+      return readFileSync(join(root, "approvers.pub"), "utf8");
+    } catch {
+      return undefined;
+    }
+  })();
   const completed = transitionToComplete(runPath, {
     workspaceFingerprint: computeWorkspaceFingerprint(root),
+    ...(publicPem ? { approverPublicKeys: [publicPem] } : {}),
   });
   assertOk(completed, "complete");
   return frictionEvents + 1;

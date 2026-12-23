@@ -180,7 +180,10 @@ test.each([
     });
   }
 
-  const status = readRunStatus(runPath, { workspaceFingerprint });
+  const status = readRunStatus(runPath, {
+    workspaceFingerprint,
+    ...(approver ? { approverPublicKeys: [approver.publicPem] } : {}),
+  });
   expect(status.state).toBe("needs-human-decision");
   expect(status.validation.errors.map(({ code }) => code)).toEqual(
     scenario === "failed evidence" ? ["evidence.failed", "canary.required"] : error ? [error] : [],

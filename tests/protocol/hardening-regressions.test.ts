@@ -13,7 +13,7 @@ import { scanTripwires } from "../../protocol/tripwires";
 import { transitionToComplete } from "../../protocol/transition";
 import { validateCompletion } from "../../protocol/validate-run";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { clearTrustedTestKeys, createGitWorkspace, installTestApprover, publishOriginMain, recordSignedTestApproval } from "./support";
+import { createGitWorkspace, installTestApprover, publishOriginMain, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 const HOOK_PATH = join(import.meta.dir, "..", "..", "scripts", "stop-hook.ts");
@@ -555,7 +555,9 @@ describe("B2 baseline approver keys", () => {
       workspaceRoot: root,
     });
     expect(validation.ok).toBe(false);
-    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(validation.errors.map(({ code }) => code).some((code) =>
+      code === "approval.key-file-modified" || code === "approval.baseline-untrusted"
+    )).toBe(true);
     expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
     forceComplete(runPath, fingerprint);
     expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
@@ -585,7 +587,9 @@ describe("B2 baseline approver keys", () => {
       workspaceFingerprint: swappedFingerprint,
       workspaceRoot: root,
     });
-    expect(committed.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(committed.errors.map(({ code }) => code).some((code) =>
+      code === "approval.key-file-modified" || code === "approval.baseline-untrusted"
+    )).toBe(true);
     void baseline;
   });
 
@@ -706,7 +710,9 @@ describe("B2 baseline approver keys", () => {
       workspaceRoot: root,
     });
     expect(validation.ok).toBe(false);
-    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(validation.errors.map(({ code }) => code).some((code) =>
+      code === "approval.key-file-modified" || code === "approval.baseline-untrusted"
+    )).toBe(true);
     expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
     forceComplete(runPath, fingerprint);
     expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
@@ -754,7 +760,9 @@ describe("B2 baseline approver keys", () => {
       workspaceRoot: root,
     });
     expect(validation.ok).toBe(false);
-    expect(validation.errors.map(({ code }) => code)).toContain("approval.key-file-modified");
+    expect(validation.errors.map(({ code }) => code).some((code) =>
+      code === "approval.key-file-modified" || code === "approval.baseline-untrusted"
+    )).toBe(true);
     expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(false);
     forceComplete(runPath, fingerprint);
     expect(Bun.spawnSync(["bun", HOOK_PATH, runPath], { cwd: root, stdout: "pipe", stderr: "pipe" }).exitCode).toBe(2);
@@ -857,7 +865,6 @@ describe("B2 baseline approver keys", () => {
 
   test("rejects spoofed GITHUB_ACTIONS with GITHUB_BASE_SHA at the key-swap commit", async () => {
     const { root, runPath } = await swappedFeatureRun("hardening spoof actions ", true);
-    clearTrustedTestKeys();
     const swapSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
     const previousActions = process.env.GITHUB_ACTIONS;
     const previousBase = process.env.GITHUB_BASE_SHA;
@@ -881,7 +888,6 @@ describe("B2 baseline approver keys", () => {
 
   test("rejects retargeting origin to a bare repo whose main is the key-swap commit", async () => {
     const { root, runPath } = await swappedFeatureRun("hardening set url origin ", true);
-    clearTrustedTestKeys();
     const fake = mkdtempSync(join(tmpdir(), "eh-fake-origin-"));
     roots.push(fake);
     execFileSync("git", ["init", "-q", "--bare"], { cwd: fake });
@@ -892,7 +898,6 @@ describe("B2 baseline approver keys", () => {
 
   test("rejects an insteadOf rewrite that makes origin report the key-swap commit", async () => {
     const { root, runPath } = await swappedFeatureRun("hardening insteadof origin ", true);
-    clearTrustedTestKeys();
     const realUrl = execFileSync("git", ["config", "--local", "--get", "remote.origin.url"], {
       cwd: root,
       encoding: "utf8",
@@ -904,6 +909,58 @@ describe("B2 baseline approver keys", () => {
     execFileSync("git", ["config", "--local", `url.${fake}.insteadOf`, realUrl], { cwd: root });
     expectBaselineMoveRejected(root, runPath);
     execFileSync("git", ["config", "--local", "--unset", `url.${fake}.insteadOf`], { cwd: root });
+  });
+
+  async function swappedSignedRun(prefix: string): Promise<{ root: string; runPath: string; agentPem: string }> {
+    const { root, runPath, agent } = await swappedFeatureRun(prefix, true);
+    return { root, runPath, agentPem: agent.publicPem };
+  }
+
+  function writeKeySwapPreload(root: string, agentPem: string): string {
+    const preloadPath = join(root, "preload-swap-key.ts");
+    const protocolPath = join(import.meta.dir, "..", "..", "protocol", "github-approver-keys.ts");
+    writeFileSync(
+      preloadPath,
+      `const keys = await import(${JSON.stringify(protocolPath)});\nif (typeof keys.setTrustedApproverKeySnapshot === "function") {\n  keys.setTrustedApproverKeySnapshot({ keys: [${JSON.stringify(agentPem)}], files: { ".github/approvers.pub": ${JSON.stringify(agentPem)} } });\n}\n`,
+    );
+    return preloadPath;
+  }
+
+  function expectPreloadRejected(root: string, runPath: string, env: Record<string, string>): void {
+    const validate = Bun.spawnSync(["bun", CLI_PATH, "validate", runPath], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CI: "", GITHUB_ACTIONS: "", ...env },
+    });
+    expect(validate.exitCode).not.toBe(0);
+    const transition = Bun.spawnSync(["bun", CLI_PATH, "transition", runPath, "complete"], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CI: "", GITHUB_ACTIONS: "", ...env },
+    });
+    expect(transition.exitCode).not.toBe(0);
+    const hook = Bun.spawnSync(["bun", HOOK_PATH, runPath], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CI: "", GITHUB_ACTIONS: "", ...env },
+    });
+    expect(hook.exitCode).not.toBe(0);
+  }
+
+  test("rejects a BUN_OPTIONS preload that tries to replace the trusted approver key", async () => {
+    const { root, runPath, agentPem } = await swappedSignedRun("hardening bun options preload ");
+    const preloadPath = writeKeySwapPreload(root, agentPem);
+    expectPreloadRejected(root, runPath, { BUN_OPTIONS: `--preload ${preloadPath}` });
+  });
+
+  test("rejects a bunfig preload that tries to replace the trusted approver key", async () => {
+    const { root, runPath, agentPem } = await swappedSignedRun("hardening bunfig preload ");
+    const preloadPath = writeKeySwapPreload(root, agentPem);
+    writeFileSync(join(root, "bunfig.toml"), `preload = [${JSON.stringify(preloadPath)}]\n`);
+    expectPreloadRejected(root, runPath, {});
   });
 
   test("accepts a signature from an unmodified baseline key", async () => {
@@ -924,9 +981,14 @@ describe("B2 baseline approver keys", () => {
     const validation = validateCompletion(runPath, {
       workspaceFingerprint: fingerprint,
       workspaceRoot: root,
+      approverPublicKeys: [approver.publicPem],
     });
     expect(validation.ok).toBe(true);
-    expect(transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root }).ok).toBe(true);
+    expect(transitionToComplete(runPath, {
+      workspaceFingerprint: fingerprint,
+      workspaceRoot: root,
+      approverPublicKeys: [approver.publicPem],
+    }).ok).toBe(true);
   });
 });
 

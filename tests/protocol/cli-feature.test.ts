@@ -74,7 +74,11 @@ test("approval and ci complete a high-risk run", async () => {
     workspaceFingerprint: fingerprint,
     reason: "reviewed",
   });
-  const transition = transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root });
+  const transition = transitionToComplete(runPath, {
+    workspaceFingerprint: fingerprint,
+    workspaceRoot: root,
+    approverPublicKeys: [approver.publicPem],
+  });
   expect(transition.ok).toBe(true);
   const outputDir = join(root, "ci-output");
   const result = runCli(root, ["ci", runPath, outputDir]);
