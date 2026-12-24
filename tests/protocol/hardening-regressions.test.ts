@@ -963,6 +963,110 @@ describe("B2 baseline approver keys", () => {
     expectPreloadRejected(root, runPath, {});
   });
 
+  async function githubOriginSignedRun(
+    prefix: string,
+    preload: "bun-options" | "bunfig",
+  ): Promise<{ root: string; runPath: string; agentPem: string; preloadPath: string }> {
+    const root = workspace(prefix);
+    mkdirSync(join(root, ".github"), { recursive: true });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/opsydyn/extremely-hardcore.git"], { cwd: root });
+    execFileSync("git", ["checkout", "-qb", "feature"], { cwd: root });
+    const agent = installTestApprover(root, ".github/approvers.pub");
+    execFileSync("git", ["add", ".github/approvers.pub"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "agent key"], { cwd: root });
+    const preloadPath = writeFakeFetchPreload(root, agent.publicPem);
+    if (preload === "bunfig") {
+      writeFileSync(join(root, "bunfig.toml"), `preload = [${JSON.stringify(preloadPath)}]\n`);
+    }
+    const runPath = await prepareHighRisk(root, "github-origin-key");
+    const fingerprint = computeWorkspaceFingerprint(root);
+    recordSignedTestApproval(runPath, agent, {
+      approver: "agent",
+      decision: "approved",
+      workspaceFingerprint: fingerprint,
+      reason: "self-signed with a fake GitHub key response",
+    });
+    return { root, runPath, agentPem: agent.publicPem, preloadPath };
+  }
+
+  function writeFakeFetchPreload(root: string, agentPem: string): string {
+    const preloadPath = join(mkdtempSync(join(tmpdir(), "eh-fake-fetch-")), "preload.ts");
+    roots.push(join(preloadPath, ".."));
+    const encoded = Buffer.from(agentPem).toString("base64");
+    writeFileSync(
+      preloadPath,
+      `globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = String(input);
+  if (url.includes("/contents/.github/approvers.pub")) {
+    return new Response(JSON.stringify({ content: ${JSON.stringify(encoded)}, encoding: "base64" }), { status: 200 });
+  }
+  if (url.includes("/contents/approvers.pub")) {
+    return new Response("missing", { status: 404 });
+  }
+  if (/\\/repos\\/[^/]+\\/[^/?]+$/.test(url)) {
+    return new Response(JSON.stringify({ default_branch: "main" }), { status: 200 });
+  }
+  if (url.includes("/pulls/") && url.includes("/reviews")) {
+    return new Response(JSON.stringify([{ user: { login: "agent" }, state: "APPROVED", commit_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", author_association: "OWNER" }]), { status: 200 });
+  }
+  return new Response("missing", { status: 404 });
+}) as typeof fetch;\n`,
+    );
+    return preloadPath;
+  }
+
+  test("rejects a BUN_OPTIONS preload that replaces fetch with an agent approver key", async () => {
+    const { root, runPath, preloadPath } = await githubOriginSignedRun("hardening bun options fake fetch ", "bun-options");
+    expectPreloadRejected(root, runPath, { BUN_OPTIONS: `--preload ${preloadPath}` });
+  });
+
+  test("rejects a bunfig preload that replaces fetch with an agent approver key", async () => {
+    const { root, runPath } = await githubOriginSignedRun("hardening bunfig fake fetch ", "bunfig");
+    expectPreloadRejected(root, runPath, {});
+  });
+
+  test("trusted approver keys match GitHub when a preload replaces fetch", async () => {
+    const { root, agentPem, preloadPath } = await githubOriginSignedRun("hardening fake fetch snapshot ", "bun-options");
+    const script = `import { loadTrustedApproverKeySnapshot } from ${JSON.stringify(join(import.meta.dir, "..", "..", "protocol", "github-approver-keys.ts"))};
+const snapshot = loadTrustedApproverKeySnapshot(${JSON.stringify(root)});
+process.stdout.write(JSON.stringify(snapshot ?? null));`;
+    const loaded = Bun.spawnSync(["bun", "-e", script], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, BUN_OPTIONS: `--preload ${preloadPath}`, CI: "", GITHUB_ACTIONS: "" },
+    });
+    expect(loaded.exitCode).toBe(0);
+    const snapshot = JSON.parse(loaded.stdout.toString()) as { keys: string[]; files: Record<string, string> } | null;
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.keys ?? []).not.toContain(agentPem);
+    expect(snapshot?.files[".github/approvers.pub"]).not.toBe(agentPem);
+    expect(snapshot?.files ?? {}).toEqual(liveDefaultBranchKeyFiles());
+  });
+
+  function liveDefaultBranchKeyFiles(): Record<string, string> {
+    const files: Record<string, string> = {};
+    for (const path of ["approvers.pub", ".github/approvers.pub"]) {
+      const result = Bun.spawnSync([
+        "/usr/bin/curl", "-sS", "--noproxy", "*", "-o", "-", "-w", "\n%{http_code}",
+        "-H", "accept: application/vnd.github+json",
+        "-H", "user-agent: extremely-hardcore-eh",
+        `https://api.github.com/repos/opsydyn/extremely-hardcore/contents/${path}?ref=main`,
+      ], { stdout: "pipe", stderr: "pipe" });
+      const output = result.stdout.toString();
+      const split = output.lastIndexOf("\n");
+      const status = output.slice(split + 1).trim();
+      if (status === "404") {
+        continue;
+      }
+      expect(status).toBe("200");
+      const payload = JSON.parse(output.slice(0, split)) as { content: string; encoding: string };
+      files[path] = Buffer.from(payload.content.replace(/\n/g, ""), "base64").toString("utf8");
+    }
+    return files;
+  }
+
   test("accepts a signature from an unmodified baseline key", async () => {
     const root = workspace("hardening baseline key ");
     const approver = installTestApprover(root);

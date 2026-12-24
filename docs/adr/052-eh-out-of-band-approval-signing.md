@@ -15,7 +15,7 @@ Keep schema version 1 and require out-of-band approval for every high-risk compl
 - A valid Ed25519 signature over `{ runId, workspaceFingerprint, evidenceDigests, canaryDigest, approver, decision, timestamp }`, or
 - A verified GitHub approving review from `OWNER`, `MEMBER`, or `COLLABORATOR`, using each reviewer's latest state and the PR head SHA.
 
-Trusted public keys come from the GitHub contents API for the repository default branch. The repository is taken from a local `github.com` origin URL only when no `url.*.insteadOf` rewrite is configured. `GITHUB_ACTIONS`, `GITHUB_BASE_SHA`, local refs, and `git ls-remote` are not trust anchors for approver keys. If the GitHub key baseline cannot be established, local signed approval fails closed and a verified GitHub approving review is required. `EH_APPROVER_PUBLIC_KEY` and `EH_APPROVER_PUBKEY_PATH` are honoured only in CI, or through typed test options. If those key files are added, modified, renamed, or deleted against the baseline, local signed approval fails with `approval.key-file-modified` and an authoritative GitHub review is required. Missing keys fail closed unless a verified GitHub review is present. Production code does not read `EH_GITHUB_REVIEWS_JSON`. Private keys stay outside the repository.
+Trusted public keys come from the GitHub contents API for the repository default branch. The lookup uses `/usr/bin/curl` with a sanitised environment and does not start Bun or call `fetch`, so a `BUN_OPTIONS` or `bunfig.toml` preload cannot replace the response. The repository is taken from a local `github.com` origin URL only when no local `url.*.insteadOf` rewrite is configured. A host-level credential rewrite is not treated as a repository change, because the lookup reads the configured origin URL and then calls `api.github.com` directly. `GITHUB_ACTIONS`, `GITHUB_BASE_SHA`, local refs, and `git ls-remote` are not trust anchors for approver keys. If the GitHub key baseline cannot be established, local signed approval fails closed and a verified GitHub approving review is required. `EH_APPROVER_PUBLIC_KEY` and `EH_APPROVER_PUBKEY_PATH` are honoured only in CI, or through typed test options. If those key files are added, modified, renamed, or deleted against the baseline, local signed approval fails with `approval.key-file-modified` and an authoritative GitHub review is required. Missing keys fail closed unless a verified GitHub review is present. Production code does not read `EH_GITHUB_REVIEWS_JSON`. Private keys stay outside the repository.
 
 ## consequences
 
@@ -23,6 +23,7 @@ Trusted public keys come from the GitHub contents API for the repository default
 - Fixtures must sign with an ephemeral test key or inject a typed GitHub review binding.
 - CI must pass `GITHUB_TOKEN`, `EH_GITHUB_PR`, and `GITHUB_PR_HEAD_SHA` when using review binding.
 - A signature or review does not replace evidence, tripwire, or canary checks.
+- The gate trusts the `eh` process that performs the check. Code already loaded into that process can rewrite the curl result or the exit status. The lookup itself does not honour workspace Bun preloads.
 
 ## options considered
 

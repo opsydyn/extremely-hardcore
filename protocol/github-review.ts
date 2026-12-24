@@ -13,6 +13,8 @@ export type GithubReviewBinding = {
   reason?: string;
 };
 
+import { fetchGithubApi } from "./github-api";
+
 const AUTHORITATIVE_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export function resolveGithubHeadSha(workspaceRoot: string, localHead: string): string {
@@ -58,18 +60,15 @@ export async function loadGithubPullReviews(): Promise<GithubReview[] | undefine
   if (!token || !repository || !pullNumber) {
     return undefined;
   }
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[0-9]+$/.test(pullNumber)) {
+    throw new Error("GitHub review lookup requires a repository and pull request number");
+  }
 
-  const response = await fetch(`https://api.github.com/repos/${repository}/pulls/${pullNumber}/reviews`, {
-    headers: {
-      accept: "application/vnd.github+json",
-      authorization: `Bearer ${token}`,
-      "user-agent": "extremely-hardcore-eh",
-    },
-  });
-  if (!response.ok) {
+  const response = fetchGithubApi(`/repos/${repository}/pulls/${pullNumber}/reviews`, token);
+  if (response.status < 200 || response.status >= 300) {
     throw new Error(`GitHub review lookup failed with status ${response.status}`);
   }
-  const parsed: unknown = await response.json();
+  const parsed: unknown = JSON.parse(response.body);
   if (!Array.isArray(parsed)) {
     throw new Error("GitHub review lookup returned a non-array payload");
   }

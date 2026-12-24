@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { fetchGithubApi } from "./github-api";
 
 export type TrustedApproverKeySnapshot = {
   keys: string[];
@@ -56,7 +57,7 @@ function githubRepositoryFromOrigin(workspaceRoot: string): { owner: string; rep
 
 function hasUrlRewrite(workspaceRoot: string): boolean {
   try {
-    const output = execFileSync("git", ["config", "--show-scope", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"], {
+    const output = execFileSync("git", ["config", "--local", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"], {
       cwd: workspaceRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -83,18 +84,9 @@ function fetchGithubFile(owner: string, repo: string, path: string, ref: string)
 }
 
 function fetchGithubJson(path: string): unknown {
-  const token = process.env.GITHUB_TOKEN?.trim();
-  const headers = token
-    ? `{ accept: "application/vnd.github+json", "user-agent": "extremely-hardcore-eh", authorization: "Bearer " + process.env.GITHUB_TOKEN }`
-    : `{ accept: "application/vnd.github+json", "user-agent": "extremely-hardcore-eh" }`;
-  const script = `const response = await fetch(${JSON.stringify(`https://api.github.com${path}`)}, { headers: ${headers} }); if (!response.ok) process.exit(2); process.stdout.write(await response.text());`;
-  const result = Bun.spawnSync(["bun", "-e", script], {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: process.env,
-  });
-  if (result.exitCode !== 0) {
+  const response = fetchGithubApi(path, process.env.GITHUB_TOKEN?.trim());
+  if (response.status < 200 || response.status >= 300) {
     throw new Error("GitHub approver key lookup failed");
   }
-  return JSON.parse(result.stdout.toString());
+  return JSON.parse(response.body);
 }
