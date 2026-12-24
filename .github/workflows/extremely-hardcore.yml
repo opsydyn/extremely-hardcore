@@ -7,19 +7,52 @@ on:
         description: Path to the committed change run directory
         required: true
         type: string
+      pr_number:
+        description: Pull request number used to load GitHub reviews
+        required: false
+        type: string
+      head_sha:
+        description: Pull request head SHA that approving reviews must match
+        required: false
+        type: string
+      require_signed_approval:
+        description: Reject unsigned or tampered high-risk approvals
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   validate-run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
       - run: bun install --frozen-lockfile
-      - run: bun run eh ci "${{ inputs.run_path }}" eh-artifacts
+      - name: eh ci
+        env:
+          EH_RUN_PATH: ${{ inputs.run_path }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EH_GITHUB_PR: ${{ inputs.pr_number || github.event.pull_request.number }}
+          GITHUB_PR_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+        run: bun run eh ci "$EH_RUN_PATH" "$RUNNER_TEMP/eh-artifacts" --require-signed-approval
+      - name: eh stop-hook
+        env:
+          EH_RUN_PATH: ${{ inputs.run_path }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EH_GITHUB_PR: ${{ inputs.pr_number || github.event.pull_request.number }}
+          GITHUB_PR_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+        run: bun run eh stop-hook "$EH_RUN_PATH"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: extremely-hardcore-attestation
-          path: eh-artifacts
+          path: ${{ runner.temp }}/eh-artifacts

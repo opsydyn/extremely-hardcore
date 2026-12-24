@@ -2,13 +2,12 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import type { RunDefinition } from "../../protocol/types";
 import { createAttestation } from "../../protocol/attestation";
 import { readRunStatus } from "../../protocol/status";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 async function createCompletedRun(): Promise<{ root: string; runPath: string }> {
   const root = createGitWorkspace("extremely-hardcore status ");
@@ -143,6 +142,10 @@ test.each([
   { scenario: "standard pending decision", risk: "standard", decision: undefined, error: undefined },
 ] as const)("human-decision status: $scenario", async ({ scenario, risk, decision, error }) => {
   const root = createGitWorkspace("extremely-hardcore decision status ");
+  const approver = risk === "high" ? installTestApprover(root) : undefined;
+  if (approver) {
+    commitTestApprover(root);
+  }
   const runPath = join(root, ".extremely-hardcore", "runs", "decision");
   const run: RunDefinition = {
     schemaVersion: 1,
@@ -158,26 +161,33 @@ test.each([
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", scenario === "failed evidence" ? "process.exit(1)" : "process.exit(0)"],
+    command: scenario === "failed evidence" ? ["bun", "-e", "process.exit(1)"] : CANARY_CHECK_COMMAND,
   });
   const workspaceFingerprint = computeWorkspaceFingerprint(root);
   expect(transitionTo(runPath, "needs-human-decision", {
     workspaceFingerprint,
     reason: "Human decision pending.",
   }).ok).toBe(true);
-  if (decision) {
-    recordApproval(runPath, {
+  if (risk === "high" && scenario !== "failed evidence") {
+    await recordPassingCanary(runPath);
+  }
+  if (decision && approver) {
+    recordSignedTestApproval(runPath, approver, {
       approver: "fixture reviewer",
       decision,
-      gate: "complete",
       workspaceFingerprint: scenario === "stale approval" ? "previous-workspace" : workspaceFingerprint,
       reason: "Fixture review decision.",
     });
   }
 
-  const status = readRunStatus(runPath, { workspaceFingerprint });
+  const status = readRunStatus(runPath, {
+    workspaceFingerprint,
+    ...(approver ? { approverPublicKeys: [approver.publicPem] } : {}),
+  });
   expect(status.state).toBe("needs-human-decision");
-  expect(status.validation.errors.map(({ code }) => code)).toEqual(error ? [error] : []);
+  expect(status.validation.errors.map(({ code }) => code)).toEqual(
+    scenario === "failed evidence" ? ["evidence.failed", "canary.required"] : error ? [error] : [],
+  );
   expect(status.nextAction).toBe(scenario === "approved"
     ? "request the guarded completion transition"
     : "record the required human decision or abandon the run");

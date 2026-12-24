@@ -8,7 +8,10 @@ import { readRun, validateCompletion } from "./validate-run";
 
 export type TransitionOptions = {
   workspaceFingerprint: string;
+  workspaceRoot?: string;
   reason?: string;
+  githubReview?: import("./github-review").GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function transitionToComplete(
@@ -60,7 +63,12 @@ export function transitionTo(
   }
 
   if (target === "complete") {
-    const validation = validateCompletion(runPath, options);
+    const validation = validateCompletion(runPath, {
+      workspaceFingerprint: options.workspaceFingerprint,
+      workspaceRoot: options.workspaceRoot,
+      githubReview: options.githubReview,
+      approverPublicKeys: options.approverPublicKeys,
+    });
     if (!validation.ok) {
       return validation;
     }

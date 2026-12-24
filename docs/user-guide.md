@@ -242,7 +242,7 @@ The demo uses the real `eh` CLI and the real protocol files. Its full descriptio
 
 ## 8. Optional CLI workflow
 
-There is currently no `eh init` command. A run is a directory containing a `run.json` definition plus generated evidence, logs, transitions, and optional approvals.
+A run is a directory containing a `run.json` definition plus generated evidence, logs, transitions, and optional approvals. `eh init` stamps `runId` and `baselineRef` from the current HEAD so later tripwire scans can diff against the run start.
 
 For a disposable smoke run, copy the example definition and use its two criteria:
 
@@ -250,6 +250,7 @@ For a disposable smoke run, copy the example definition and use its two criteria
 RUN_PATH=".extremely-hardcore/runs/user-guide-smoke"
 mkdir -p "$RUN_PATH"
 cp examples/proof-carrying-completion/run.json "$RUN_PATH/run.json"
+bun run eh init "$RUN_PATH"
 
 bun run eh evidence "$RUN_PATH" criterion-a -- bun run check
 bun run eh evidence "$RUN_PATH" criterion-b -- bun run test
@@ -259,6 +260,7 @@ bun run eh transition "$RUN_PATH" complete
 bun run eh summary "$RUN_PATH"
 bun run eh attest "$RUN_PATH" /tmp/extremely-hardcore-user-guide-attestation.json
 bun run eh ci "$RUN_PATH" /tmp/extremely-hardcore-user-guide-ci
+bun run eh stop-hook "$RUN_PATH"
 ```
 
 What these commands demonstrate:
@@ -273,15 +275,18 @@ What these commands demonstrate:
 
 For a real change, create a new run definition with criteria that describe that change. Do not reuse the example descriptions as a substitute for project-specific acceptance criteria. Capture all evidence after the final workspace changes; otherwise validation will report `evidence.stale`.
 
-For a high-risk run, record a human approval against the current workspace before completing:
+For a high-risk run, record a negative-control canary and a human approval against the current workspace before completing:
 
 ```bash
+bun run eh canary "$RUN_PATH" --file <path> --find <text> --replace <text> -- <command>
 bun run eh approve "$RUN_PATH" \
   --approver "your-name" \
   --decision approved \
   --reason "reviewed the current evidence and completion scope"
 bun run eh transition "$RUN_PATH" complete
 ```
+
+High-risk approval is fail-closed. Keep the approver private key outside the repository. The gate reads public keys from the baseline commit's `approvers.pub` / `.github/approvers.pub`. `EH_APPROVER_PUBLIC_KEY` and `EH_APPROVER_PUBKEY_PATH` are honoured only in CI. Sign with `--signature` or `EH_APPROVER_PRIVATE_KEY_PATH`. If the key files change against the baseline, local signed approval is rejected and CI must bind a GitHub approving review from an OWNER, MEMBER, or COLLABORATOR to `GITHUB_PR_HEAD_SHA`, using `GITHUB_TOKEN` and `EH_GITHUB_PR`. Unsigned local approvals never complete a high-risk run.
 
 ### Record a real change
 

@@ -16,6 +16,7 @@ Skip trivial edits with no behaviour impact.
 ## required inputs
 
 Request, constraints, current Git status and relevant code or observed behaviour.
+Follow `policies/scope-policy.md`: do not expand the task silently.
 
 ## required output
 

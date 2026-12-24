@@ -1,54 +1,77 @@
 #!/usr/bin/env bun
 
 import { captureEvidence } from "../protocol/evidence";
-import { recordApproval } from "../protocol/approvals";
+import { canonicalApprovalPayload, recordApproval } from "../protocol/approvals";
 import { createAttestation } from "../protocol/attestation";
+import { writeEvidenceBundle } from "../protocol/bundle";
+import { recordCanary } from "../protocol/canary";
+import { loadGithubReviewBinding } from "../protocol/github-review";
+import { initRun } from "../protocol/init-run";
 import { transitionTo, transitionToComplete } from "../protocol/transition";
 import { readRunStatus, type RunStatus } from "../protocol/status";
+import { discoverRunPath, evaluateStopHook } from "../protocol/stop-hook";
+import { scanTripwires } from "../protocol/tripwires";
 import type { RunState, ValidationResult } from "../protocol/types";
-import { validateCompletion } from "../protocol/validate-run";
-import { computeWorkspaceFingerprint } from "../protocol/workspace-fingerprint";
+import { readRun, validateCompletion } from "../protocol/validate-run";
+import { computeWorkspaceFingerprint, findWorkspaceRoot } from "../protocol/workspace-fingerprint";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const USAGE = `usage:
-  eh evidence <run-path> <criterion-id> -- <command> [args...]
-  eh validate <run-path>
+  eh init <run-path>
+  eh evidence <run-path> <criterion-id> [--verdict ratstack|spock|moon|mutation] [--report <path>] -- <command> [args...]
+  eh validate <run-path> [--require-signed-approval]
   eh status <run-path>
-  eh approve <run-path> --approver <name> --decision approved|rejected --reason <text>
+  eh approve <run-path> --approver <name> --decision approved|rejected --reason <text> [--signature <base64>]
   eh transition <run-path> <target> [--reason <text>]
   eh summary <run-path>
   eh attest <run-path> [output-path]
-  eh ci <run-path> [output-directory]`;
+  eh ci [run-path] [output-directory] [--require-signed-approval]
+  eh canary <run-path> --file <path> --find <text> --replace <text> -- <command> [args...]
+  eh tripwires [run-path] [--fail-on-escalation]
+  eh stop-hook [run-path]`;
 
 class UsageError extends Error {}
 
 export async function main(args: string[]): Promise<number> {
   try {
     const [command, ...rest] = args;
+    if (command === "init") {
+      return initCommand(rest);
+    }
     if (command === "evidence") {
       return await evidenceCommand(rest);
     }
     if (command === "validate") {
-      return validateCommand(rest);
+      return await validateCommand(rest);
     }
     if (command === "transition") {
-      return transitionCommand(rest);
+      return await transitionCommand(rest);
     }
     if (command === "status") {
-      return statusCommand(rest);
+      return await statusCommand(rest);
     }
     if (command === "approve") {
       return approveCommand(rest);
     }
     if (command === "summary") {
-      return summaryCommand(rest);
+      return await summaryCommand(rest);
     }
     if (command === "attest") {
-      return attestCommand(rest);
+      return await attestCommand(rest);
     }
     if (command === "ci") {
-      return ciCommand(rest);
+      return await ciCommand(rest);
+    }
+    if (command === "canary") {
+      return await canaryCommand(rest);
+    }
+    if (command === "tripwires") {
+      return tripwiresCommand(rest);
+    }
+    if (command === "stop-hook") {
+      return await stopHookCommand(rest);
     }
 
     throw new UsageError(USAGE);
@@ -61,7 +84,7 @@ export async function main(args: string[]): Promise<number> {
 
 async function evidenceCommand(args: string[]): Promise<number> {
   const separator = args.indexOf("--");
-  if (separator !== 2 || args.length < 4) {
+  if (separator < 2 || args.length < separator + 2) {
     throw new UsageError(USAGE);
   }
 
@@ -69,26 +92,54 @@ async function evidenceCommand(args: string[]): Promise<number> {
   if (!runPath || !criterionId) {
     throw new UsageError(USAGE);
   }
+  const flags = parseFlags(args.slice(2, separator), ["--verdict", "--report"]);
+  const verdictKind = flags.get("--verdict");
+  if (verdictKind && verdictKind !== "ratstack" && verdictKind !== "spock" && verdictKind !== "moon" && verdictKind !== "mutation") {
+    throw new UsageError(USAGE);
+  }
+  const reportPath = flags.get("--report");
 
   const evidence = await captureEvidence({
     runPath,
     criterionId,
     command: args.slice(separator + 1),
+    ...(verdictKind === "ratstack" || verdictKind === "spock" || verdictKind === "moon" || verdictKind === "mutation"
+      ? { verdictKind }
+      : {}),
+    ...(reportPath ? { verdictReport: await Bun.file(reportPath).text() } : {}),
   });
+  const verdict = evidence.verdict ? ` verdict=${evidence.verdict.kind}:${evidence.verdict.ok ? "pass" : "fail"}` : "";
   console.log(
-    `${evidence.evidenceId}: ${criterionId} exited ${evidence.exitCode} (${evidence.durationMs}ms)`,
+    `${evidence.evidenceId}: ${criterionId} exited ${evidence.exitCode} (${evidence.durationMs}ms)${verdict}`,
   );
-  return evidence.exitCode;
+  return evidence.verdict && !evidence.verdict.ok ? 1 : evidence.exitCode;
 }
 
-function validateCommand(args: string[]): number {
+function initCommand(args: string[]): number {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
     throw new UsageError(USAGE);
   }
+  const run = initRun(runPath);
+  console.log(`run initialised (${run.runId ?? run.changeId}) baseline=${run.baselineRef}`);
+  return 0;
+}
 
+async function validateCommand(args: string[]): Promise<number> {
+  const positional = args.filter((argument) => argument !== "--require-signed-approval");
+  const [runPath] = positional;
+  if (!runPath || positional.length !== 1) {
+    throw new UsageError(USAGE);
+  }
+
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
+  writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
   const result = validateCompletion(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint,
+    workspaceRoot,
+    requireSignedApproval: true,
+    githubReview: await currentGithubReview(workspaceRoot),
   });
   if (!result.ok) {
     printErrors(result);
@@ -99,7 +150,7 @@ function validateCommand(args: string[]): number {
   return 0;
 }
 
-function transitionCommand(args: string[]): number {
+async function transitionCommand(args: string[]): Promise<number> {
   const [runPath, target, ...flags] = args;
   if (!runPath || !isRunState(target) || flags.length > 2 || flags.length === 1 ||
     (flags.length > 0 && flags[0] !== "--reason")) {
@@ -110,13 +161,18 @@ function transitionCommand(args: string[]): number {
     throw new UsageError(USAGE);
   }
 
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
   const result = target === "complete"
     ? transitionToComplete(runPath, {
-        workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+        workspaceFingerprint,
+        workspaceRoot,
+        githubReview: await currentGithubReview(workspaceRoot),
         ...(reason ? { reason } : {}),
       })
     : transitionTo(runPath, target, {
-        workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+        workspaceFingerprint,
+        workspaceRoot,
         reason,
       });
   if (!result.ok || !result.event) {
@@ -128,13 +184,15 @@ function transitionCommand(args: string[]): number {
   return 0;
 }
 
-function statusCommand(args: string[]): number {
+async function statusCommand(args: string[]): Promise<number> {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
     throw new UsageError(USAGE);
   }
+  const workspaceRoot = findWorkspaceRoot(runPath);
   const status = readRunStatus(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    githubReview: await currentGithubReview(workspaceRoot),
   });
   console.log(JSON.stringify(status, null, 2));
   return 0;
@@ -145,10 +203,11 @@ function approveCommand(args: string[]): number {
   if (!runPath) {
     throw new UsageError(USAGE);
   }
-  const values = parseFlags(flags, ["--approver", "--decision", "--reason"]);
+  const values = parseFlags(flags, ["--approver", "--decision", "--reason", "--signature"]);
   const decision = values.get("--decision");
   const approver = values.get("--approver");
   const reason = values.get("--reason");
+  const signature = values.get("--signature");
   if (
     !approver ||
     !reason ||
@@ -156,34 +215,44 @@ function approveCommand(args: string[]): number {
   ) {
     throw new UsageError(USAGE);
   }
+  const workspaceFingerprint = computeWorkspaceFingerprint(runPath);
+  const timestamp = new Date().toISOString();
+  if (signature) {
+    canonicalApprovalPayload(runPath, { approver, decision, timestamp, workspaceFingerprint });
+  }
   const approval = recordApproval(runPath, {
     approver,
     decision,
     gate: "complete",
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint,
     reason,
+    timestamp,
+    ...(signature ? { signature } : {}),
   });
   console.log(`${approval.decision} approval recorded (${approval.approvalId})`);
   return 0;
 }
 
-function summaryCommand(args: string[]): number {
+async function summaryCommand(args: string[]): Promise<number> {
   const [runPath] = args;
   if (!runPath || args.length !== 1) {
     throw new UsageError(USAGE);
   }
-  const status = getStatus(runPath);
+  const status = await getStatus(runPath);
   console.log(formatSummary(status));
   return status.validation.ok && status.state === "complete" ? 0 : 1;
 }
 
-function attestCommand(args: string[]): number {
+async function attestCommand(args: string[]): Promise<number> {
   const [runPath, outputPath] = args;
   if (!runPath || args.length > 2) {
     throw new UsageError(USAGE);
   }
+  const workspaceRoot = findWorkspaceRoot(runPath);
   const attestation = createAttestation(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    workspaceRoot,
+    githubReview: await currentGithubReview(workspaceRoot),
   });
   if (outputPath) {
     mkdirSync(dirname(resolve(outputPath)), { recursive: true });
@@ -195,27 +264,135 @@ function attestCommand(args: string[]): number {
   return attestation.valid ? 0 : 1;
 }
 
-function ciCommand(args: string[]): number {
-  const [runPath, outputDirectory] = args;
-  if (!runPath || args.length > 2) {
+async function ciCommand(args: string[]): Promise<number> {
+  const positional = args.filter((argument) => argument !== "--require-signed-approval");
+  if (positional.length > 2) {
     throw new UsageError(USAGE);
   }
-  const directory = resolve(outputDirectory ?? join(runPath, "ci"));
+  const explicitRunPath = positional[0] && looksLikeRunPath(positional[0]) ? positional[0] : undefined;
+  const runPath = resolveRunPath(explicitRunPath);
+  const outputDirectory = explicitRunPath ? positional[1] : positional[0];
+  const workspaceRoot = findWorkspaceRoot(runPath);
+  const directory = resolve(
+    outputDirectory ?? join(workspaceRoot, ".extremely-hardcore", "ci"),
+  );
   mkdirSync(directory, { recursive: true });
-  const status = getStatus(runPath);
+  const workspaceFingerprint = computeWorkspaceFingerprint(workspaceRoot);
+  const githubReview = await currentGithubReview(workspaceRoot);
+  const bundle = writeEvidenceBundle(runPath, workspaceFingerprint, workspaceRoot);
+  const status = await getStatus(runPath, githubReview);
   const attestation = createAttestation(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint,
+    workspaceRoot,
+    requireSignedApproval: true,
+    githubReview,
   });
   writeFileSync(join(directory, "summary.txt"), `${formatSummary(status)}\n`);
   writeFileSync(join(directory, "attestation.json"), `${JSON.stringify(attestation, null, 2)}\n`);
+  writeFileSync(join(directory, "bundle.json"), `${JSON.stringify(bundle, null, 2)}\n`);
   console.log(formatSummary(status));
   console.log(`attestation: ${join(directory, "attestation.json")}`);
   return attestation.valid ? 0 : 1;
 }
 
-function getStatus(runPath: string): RunStatus {
+async function canaryCommand(args: string[]): Promise<number> {
+  const separator = args.indexOf("--");
+  if (separator < 1 || args.length < separator + 2) {
+    throw new UsageError(USAGE);
+  }
+  const runPath = args[0];
+  if (!runPath) {
+    throw new UsageError(USAGE);
+  }
+  const values = parseFlags(args.slice(1, separator), ["--file", "--find", "--replace"]);
+  const file = values.get("--file");
+  const find = values.get("--find");
+  const replace = values.get("--replace");
+  if (!file || !find || replace === undefined) {
+    throw new UsageError(USAGE);
+  }
+  const canary = await recordCanary({
+    runPath,
+    file,
+    find,
+    replace,
+    command: args.slice(separator + 1),
+  });
+  console.log(`canary recorded (${canary.canaryId})`);
+  return 0;
+}
+
+function tripwiresCommand(args: string[]): number {
+  const failOnEscalation = args.includes("--fail-on-escalation");
+  const positional = args.filter((argument) => argument !== "--fail-on-escalation");
+  if (positional.length > 1) {
+    throw new UsageError(USAGE);
+  }
+  const start = positional[0] ?? process.cwd();
+  let baselineRef: string | undefined;
+  try {
+    const runPath = positional[0] && looksLikeRunPath(positional[0]) ? positional[0] : discoverRunPath(process.cwd());
+    if (runPath) {
+      baselineRef = readRun(runPath).baselineRef;
+    }
+  } catch {
+    baselineRef = undefined;
+  }
+  const findings = scanTripwires(start, { baselineRef });
+  const escalated = findings.length > 0;
+  console.log(JSON.stringify({ findings, escalated }, null, 2));
+  return failOnEscalation && escalated ? 1 : 0;
+}
+
+async function stopHookCommand(args: string[]): Promise<number> {
+  try {
+    if (args.length > 1) {
+      throw new UsageError(USAGE);
+    }
+    const result = evaluateStopHook(process.cwd(), args[0], {
+      githubReview: await currentGithubReview(findWorkspaceRoot(process.cwd())),
+    });
+    for (const message of result.messages) {
+      console.error(message);
+    }
+    return result.exitCode;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+}
+
+async function currentGithubReview(workspaceRoot: string) {
+  const localHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: workspaceRoot,
+    encoding: "utf8",
+  }).trim();
+  return loadGithubReviewBinding(workspaceRoot, localHead);
+}
+
+function resolveRunPath(candidate: string | undefined): string {
+  if (candidate && !candidate.startsWith("-") && looksLikeRunPath(candidate)) {
+    return candidate;
+  }
+  const discovered = discoverRunPath(process.cwd());
+  if (!discovered) {
+    throw new UsageError(USAGE);
+  }
+  return discovered;
+}
+
+function looksLikeRunPath(candidate: string): boolean {
+  return candidate.includes("/") || candidate.includes("\\") || candidate.startsWith(".");
+}
+
+async function getStatus(
+  runPath: string,
+  githubReview?: Awaited<ReturnType<typeof currentGithubReview>>,
+): Promise<RunStatus> {
+  const workspaceRoot = findWorkspaceRoot(runPath);
   return readRunStatus(runPath, {
-    workspaceFingerprint: computeWorkspaceFingerprint(runPath),
+    workspaceFingerprint: computeWorkspaceFingerprint(workspaceRoot),
+    githubReview: githubReview ?? await currentGithubReview(workspaceRoot),
   });
 }
 
@@ -236,7 +413,7 @@ function parseFlags(flags: string[], allowed: string[]): Map<string, string> {
   for (let index = 0; index < flags.length; index += 2) {
     const flag = flags[index];
     const value = flags[index + 1];
-    if (!flag || !allowed.includes(flag) || !value || values.has(flag)) {
+    if (!flag || !allowed.includes(flag) || value === undefined || values.has(flag)) {
       throw new UsageError(USAGE);
     }
     values.set(flag, value);

@@ -36,6 +36,8 @@ export type Blocker = {
 export type RunDefinition = {
   schemaVersion: typeof SCHEMA_VERSION;
   changeId: string;
+  runId?: string;
+  baselineRef?: string;
   initialState: "implemented";
   risk: Risk;
   riskAssessment?: RiskAssessment;
@@ -54,6 +56,60 @@ export type ApprovalRecord = {
   at: string;
   workspaceFingerprint: string;
   reason: string;
+  runId?: string;
+  signature?: string;
+  publicKeyFingerprint?: string;
+};
+
+export type VerdictKind = "ratstack" | "spock" | "moon" | "mutation";
+
+export type StructuredVerdict = {
+  kind: VerdictKind;
+  ok: boolean;
+  passed?: number;
+  failed?: number;
+  total?: number;
+  proved?: number;
+  unknown?: number;
+  obligations?: number;
+  killed?: number;
+  survived?: number;
+  detail?: string;
+};
+
+export type TripwireFinding = {
+  file: string;
+  reason: string;
+  match: string;
+};
+
+export type CanaryRecord = {
+  schemaVersion: typeof SCHEMA_VERSION;
+  canaryId: string;
+  runId: string;
+  at: string;
+  file: string;
+  find: string;
+  replace: string;
+  command: {
+    executable: string;
+    args: string[];
+  };
+  baselineExitCode: number;
+  checkExitCode: number;
+  checkFailed: boolean;
+  reverted: boolean;
+  workspaceFingerprint: string;
+};
+
+export type EvidenceBundle = {
+  schemaVersion: typeof SCHEMA_VERSION;
+  workspaceFingerprint: string;
+  declaredRisk: Risk;
+  effectiveRisk: Risk;
+  tripwires: TripwireFinding[];
+  verdicts: Array<{ evidenceId: string; verdict: StructuredVerdict }>;
+  canaryId?: string;
 };
 
 export type EvidenceRecord = {
@@ -72,6 +128,10 @@ export type EvidenceRecord = {
   logSha256: string;
   summary: string;
   truncated: boolean;
+  verdictKind?: VerdictKind;
+  verdict?: StructuredVerdict;
+  reportPath?: string;
+  reportSha256?: string;
 };
 
 export type ValidationError = {

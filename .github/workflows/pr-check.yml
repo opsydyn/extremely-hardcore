@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
@@ -24,3 +25,7 @@ jobs:
       - run: bun run validate
       - run: bun run test
       - run: bun run --no-install tsc --noEmit
+      - name: eh tripwire report
+        run: bun run eh tripwires
+      - name: eh ci smoke
+        run: bun scripts/eh-ci-smoke.ts

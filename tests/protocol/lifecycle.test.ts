@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import { transitionTo, transitionToComplete } from "../../protocol/transition";
 import type { RunDefinition } from "../../protocol/types";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 function createRun(risk: RunDefinition["risk"]): { root: string; runPath: string } {
   const root = createGitWorkspace("extremely-hardcore lifecycle ");
@@ -57,40 +56,47 @@ test("allows a blocked run to resume after its blocker is resolved", () => {
 
 test("requires a fresh approval before a high-risk run can complete", async () => {
   const { root, runPath } = createRun("high");
+  const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const fingerprint = computeWorkspaceFingerprint(root);
 
-  const missing = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
+  const missing = transitionToComplete(runPath, { workspaceFingerprint: fingerprint, workspaceRoot: root });
   expect(missing.ok).toBe(false);
   expect(missing.errors.map(({ code }) => code)).toContain("approval.required");
 
-  recordApproval(runPath, {
+  await recordPassingCanary(runPath);
+  recordSignedTestApproval(runPath, approver, {
     approver: "human-reviewer",
     decision: "approved",
-    gate: "complete",
     workspaceFingerprint: fingerprint,
     reason: "high-risk change reviewed",
   });
-  const completed = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
+  const completed = transitionToComplete(runPath, {
+    workspaceFingerprint: fingerprint,
+    workspaceRoot: root,
+    approverPublicKeys: [approver.publicPem],
+  });
   expect(completed.ok).toBe(true);
 });
 
 test("invalidates a high-risk approval after a tracked workspace change", async () => {
   const { root, runPath } = createRun("high");
+  const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const before = computeWorkspaceFingerprint(root);
-  recordApproval(runPath, {
+  recordSignedTestApproval(runPath, approver, {
     approver: "human-reviewer",
     decision: "approved",
-    gate: "complete",
     workspaceFingerprint: before,
     reason: "reviewed before the change",
   });

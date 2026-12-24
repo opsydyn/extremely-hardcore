@@ -38,6 +38,7 @@ EHS's own decision directory is not part of the user's project.
 - Current architecture shape.
 - Options considered.
 - Known constraints and trade-offs.
+- `policies/architecture-policy.md` and `policies/dependency-policy.md`.
 
 ## required output
 

@@ -12,6 +12,8 @@ try {
   execFileSync("git", ["init", "-q"], { cwd: root });
   execFileSync("git", ["config", "user.email", "demo@example.com"], { cwd: root });
   execFileSync("git", ["config", "user.name", "Demo User"], { cwd: root });
+  execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: root });
+  execFileSync("git", ["config", "core.fsmonitor", "false"], { cwd: root });
   writeFileSync(join(root, "work.txt"), "initial work\n");
   execFileSync("git", ["add", "work.txt"], { cwd: root });
   execFileSync("git", ["commit", "-qm", "initial"], { cwd: root });

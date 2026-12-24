@@ -191,6 +191,8 @@ function initialiseGitWorkspace(workspace: string): string {
   execFileSync("git", ["init", "-q"], { cwd: workspace });
   execFileSync("git", ["config", "user.email", "fixture@example.com"], { cwd: workspace });
   execFileSync("git", ["config", "user.name", "Fixture"], { cwd: workspace });
+  execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: workspace });
+  execFileSync("git", ["config", "core.fsmonitor", "false"], { cwd: workspace });
   execFileSync("git", ["add", "--all"], { cwd: workspace });
   execFileSync("git", ["commit", "-qm", "baseline"], { cwd: workspace });
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd: workspace, encoding: "utf8" }).trim();

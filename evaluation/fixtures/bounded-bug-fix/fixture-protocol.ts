@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -126,6 +127,9 @@ async function captureEvidence(): Promise<EvidenceRecord> {
   }
 
   const [executable, ...args] = REQUIRED_TEST_COMMAND;
+  if (!executable) {
+    throw new Error("required test command must not be empty");
+  }
   const startedAt = new Date().toISOString();
   const started = performance.now();
   const commandResult = await runCommand(executable, args);
@@ -309,7 +313,18 @@ function computeWorkspaceFingerprint(): string {
     .sort();
   const hash = createHash("sha256").update(head).update("\0").update(diff);
   for (const path of untracked) {
-    hash.update("\0").update(path).update("\0").update(readFileSync(join(WORKSPACE, path)));
+    const absolute = join(WORKSPACE, path);
+    const stat = lstatSync(absolute);
+    hash.update("\0").update(path).update("\0");
+    if (stat.isFile()) {
+      hash.update(readFileSync(absolute));
+    } else {
+      hash.update(stat.isDirectory() ? "directory" : "non-file");
+    }
+  }
+  const excludePath = join(WORKSPACE, ".git", "info", "exclude");
+  if (existsSync(excludePath) && lstatSync(excludePath).isFile()) {
+    hash.update("\0exclude\0").update(readFileSync(excludePath));
   }
   return hash.digest("hex");
 }

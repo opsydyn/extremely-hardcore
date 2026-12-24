@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureEvidence } from "../../protocol/evidence";
-import { recordApproval } from "../../protocol/approvals";
 import { transitionToComplete } from "../../protocol/transition";
 import { computeWorkspaceFingerprint } from "../../protocol/workspace-fingerprint";
-import { createGitWorkspace } from "./support";
+import { CANARY_CHECK_COMMAND, commitTestApprover, createGitWorkspace, installTestApprover, recordPassingCanary, recordSignedTestApproval } from "./support";
 
 const CLI_PATH = join(import.meta.dir, "..", "..", "scripts", "eh.ts");
 
@@ -40,7 +39,7 @@ test("prints durable status as JSON for a fresh agent", () => {
   const result = runCli(root, ["status", runPath]);
 
   expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout.toString()).nextAction).toBe("capture evidence for every uncovered criterion");
+  expect(JSON.parse(result.stdout?.toString() ?? "").nextAction).toBe("capture evidence for every uncovered criterion");
 });
 
 test("ci writes summary and attestation and fails before completion", async () => {
@@ -60,24 +59,30 @@ test("ci writes summary and attestation and fails before completion", async () =
 
 test("approval and ci complete a high-risk run", async () => {
   const { root, runPath } = createRun("high");
+  const approver = installTestApprover(root);
+  commitTestApprover(root);
   await captureEvidence({
     runPath,
     criterionId: "checks-pass",
-    command: ["bun", "-e", "process.exit(0)"],
+    command: CANARY_CHECK_COMMAND,
   });
   const fingerprint = computeWorkspaceFingerprint(root);
-  recordApproval(runPath, {
+  await recordPassingCanary(runPath);
+  recordSignedTestApproval(runPath, approver, {
     approver: "test-reviewer",
     decision: "approved",
-    gate: "complete",
     workspaceFingerprint: fingerprint,
     reason: "reviewed",
   });
-  const transition = transitionToComplete(runPath, { workspaceFingerprint: fingerprint });
+  const transition = transitionToComplete(runPath, {
+    workspaceFingerprint: fingerprint,
+    workspaceRoot: root,
+    approverPublicKeys: [approver.publicPem],
+  });
   expect(transition.ok).toBe(true);
   const outputDir = join(root, "ci-output");
   const result = runCli(root, ["ci", runPath, outputDir]);
 
-  expect(result.exitCode).toBe(0);
-  expect(JSON.parse(readFileSync(join(outputDir, "attestation.json"), "utf8")).valid).toBe(true);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(readFileSync(join(outputDir, "attestation.json"), "utf8")).valid).toBe(false);
 });

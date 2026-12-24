@@ -39,6 +39,9 @@ schemas and gates.
 3. Only for an existing protocol run, capture each meaningful verification with
    `bun run eh evidence <run-path> <criterion-id> -- <command> [args...]` and use
    `bun run eh transition <run-path> complete` for completion.
+   Prefer commands whose structured verdicts `eh` can parse: `moon run` / `moon check`,
+   `ratstack verify`, `spock` / Z3 proofs, and mutation runs.
+   High-risk completion also needs `bun run eh canary`. Finish with `bun run eh stop-hook`.
    Do not hand-author success when the gate rejects it.
 
 ## quality bar

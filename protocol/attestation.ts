@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { effectiveRisk } from "./gate";
 import { deriveCurrentState, readTransitions } from "./transition";
+import { tryScanTripwires } from "./tripwires";
 import { readRun, validateCompletion } from "./validate-run";
+import type { GithubReviewBinding } from "./github-review";
 import type { RunState, ValidationResult } from "./types";
+import { tryFindWorkspaceRoot } from "./workspace-fingerprint";
 
 export type AttestationArtifact = {
   path: string;
@@ -27,28 +31,36 @@ export type RunAttestation = {
 
 export type AttestationOptions = {
   workspaceFingerprint: string;
+  workspaceRoot?: string;
+  requireSignedApproval?: boolean;
+  githubReview?: GithubReviewBinding;
+  approverPublicKeys?: string[];
 };
 
 export function createAttestation(runPath: string, options: AttestationOptions): RunAttestation {
   const run = readRun(runPath);
   const state = deriveCurrentState(run.initialState, readTransitions(runPath));
   const validation = validateCompletion(runPath, options);
-  const artifacts = ["run.json", "transitions.jsonl", "approvals.jsonl"]
+  const artifacts = ["run.json", "transitions.jsonl", "approvals.jsonl", "canaries.jsonl", "bundle.json"]
     .filter((path) => existsSync(join(runPath, path)))
     .map((path) => digestArtifact(runPath, path));
+  const workspaceRoot = options.workspaceRoot ?? tryFindWorkspaceRoot(runPath);
+  const tripwires = workspaceRoot
+    ? tryScanTripwires(workspaceRoot, { baselineRef: run.baselineRef })
+    : [{ file: runPath, reason: "scan-error", match: "workspace root could not be resolved" }];
   return {
     schemaVersion: 1,
     kind: "extremely-hardcore.run-attestation",
     generatedAt: new Date().toISOString(),
     changeId: run.changeId,
     state,
-    risk: run.risk,
+    risk: effectiveRisk(run.risk, tripwires),
     workspaceFingerprint: options.workspaceFingerprint,
     valid: state === "complete" && validation.ok,
     validation,
     artifacts,
     limitations: [
-      "local traceability only; this file is not a cryptographic signature",
+      "attestation file is derived local traceability; high-risk approval may carry an out-of-band Ed25519 signature",
       "derived from the current workspace and run directory",
       "agent identity, command ownership, sandbox enforcement, and provider compliance are not attested",
     ],
